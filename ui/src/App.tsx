@@ -26,6 +26,8 @@ import {
 } from "@fluentui/react-components";
 import {
   AddRegular,
+  ArrowSwapRegular,
+  FolderRegular,
   DismissRegular,
   PanelLeftRegular,
   SettingsRegular,
@@ -33,7 +35,12 @@ import {
   SplitVerticalRegular,
   WindowConsoleRegular,
 } from "@fluentui/react-icons";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { api } from "./api";
 import { SettingsProvider, useSettings } from "./config/store";
+import { isFinished, TransfersProvider, useTransfers } from "./transfers";
+import { FilesPanel } from "./components/FilesPanel";
+import { TransfersPanel } from "./components/TransfersPanel";
 import type { LocalConnection, Profile, SavedSession, SessionTree } from "./config/types";
 import { isSsh, targetFor } from "./config/ssh";
 import type { Launch } from "./TerminalView";
@@ -107,6 +114,7 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground3,
     color: tokens.colorNeutralForeground3,
   },
+  statusRight: { display: "flex", alignItems: "center", gap: "12px" },
 });
 
 export function App() {
@@ -154,9 +162,43 @@ const launchQuick = (user: string, host: string, port: number): Launch => {
 };
 
 function Shell() {
+  const { dark } = useSettings();
+  return (
+    // Layout lives on an inner div: Fluent copies the provider's className onto
+    // its portal container (tooltips, menus), which would then cover the window.
+    <FluentProvider theme={dark ? webDarkTheme : webLightTheme} style={{ height: "100%" }}>
+      <TransfersProvider>
+        <Main />
+      </TransfersProvider>
+      <PromptHost />
+    </FluentProvider>
+  );
+}
+
+const FILES_WIDTH_KEY = "hikariterm.files.width";
+const loadFilesWidth = () => {
+  try {
+    return Number(localStorage.getItem(FILES_WIDTH_KEY)) || 340;
+  } catch {
+    return 340;
+  }
+};
+
+/** Quotes a local path for pasting into a shell. */
+const quotePath = (p: string) => (/[\s"'&|;()<>^%$`]/.test(p) ? `"${p.replace(/"/g, '\\"')}"` : p);
+
+type DropTarget = { kind: "files" } | { kind: "pane"; paneId: string } | null;
+
+function Main() {
   const styles = useStyles();
   const settings = useSettings();
-  const { ready, config, dark, visibleProfiles, defaultProfile, updateConfig, warnings, dismissWarnings } =
+  const transfers = useTransfers();
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [filesWidth, setFilesWidth] = useState(loadFilesWidth);
+  const [dropTarget, setDropTarget] = useState<DropTarget>(null);
+  /** Folder shown in the Files panel per backend session id. */
+  const filesPath = useRef(new Map<number, string>());
+  const { ready, config, visibleProfiles, defaultProfile, updateConfig, warnings, dismissWarnings } =
     settings;
   const ws = useWorkspace();
   const { tabs, panes, activeTab } = ws.state;
@@ -255,6 +297,9 @@ function Shell() {
         case "toggle-sidebar":
           toggleSidebar();
           break;
+        case "toggle-files":
+          setFilesOpen((v) => !v);
+          break;
         case "open-settings":
           setShowSettings((v) => !v);
           break;
@@ -271,10 +316,82 @@ function Shell() {
 
   const savedSessions = settings.tree.sessions;
 
+  // ------------------------------------------------------ drag and drop
+  // Files dropped on an SSH pane (or the Files panel) are uploaded; on a
+  // local pane their paths are typed into the shell.
+  const panesRef = useRef(panes);
+  panesRef.current = panes;
+  const focusedRef = useRef(focusedPane);
+  focusedRef.current = focusedPane;
+
+  const targetAt = useCallback((x: number, y: number): DropTarget => {
+    const el = document.elementFromPoint(x / window.devicePixelRatio, y / window.devicePixelRatio);
+    if (el?.closest('[data-drop="files"]')) return { kind: "files" };
+    const paneId = el?.closest<HTMLElement>("[data-pane-id]")?.dataset.paneId;
+    return paneId ? { kind: "pane", paneId } : null;
+  }, []);
+
+  /** Remote folder an upload to this pane goes to. */
+  const uploadDir = useCallback(async (p: PaneState): Promise<string | null> => {
+    const id = p.session?.id;
+    if (id === undefined) return null;
+    return p.cwd ?? filesPath.current.get(id) ?? (await api.sftpHome(id).catch(() => null));
+  }, []);
+
+  const { upload } = transfers;
+  useEffect(() => {
+    let paths: string[] = [];
+    const unlisten = getCurrentWebview().onDragDropEvent((event) => {
+      const e = event.payload;
+      if (e.type === "leave") {
+        setDropTarget(null);
+        return;
+      }
+      if (e.type === "enter") paths = e.paths;
+      const target = targetAt(e.position.x, e.position.y);
+      if (e.type !== "drop") {
+        setDropTarget(target);
+        return;
+      }
+      setDropTarget(null);
+      if (e.paths.length) paths = e.paths;
+      if (!target || paths.length === 0) return;
+      if (target.kind === "files") {
+        const p = focusedRef.current;
+        const id = p?.session?.id;
+        const dir = id !== undefined ? filesPath.current.get(id) : undefined;
+        if (id !== undefined && dir) void upload(id, paths, dir);
+        return;
+      }
+      const pane = panesRef.current[target.paneId];
+      if (!pane?.session || pane.exited) return;
+      if (pane.launch.kind === "ssh") {
+        const sessionId = pane.session.id;
+        void uploadDir(pane).then((dir) => {
+          if (dir) void upload(sessionId, paths, dir);
+        });
+      } else {
+        void api.writeSession(pane.session.id, paths.map(quotePath).join(" ") + " ");
+      }
+    });
+    return () => {
+      void unlisten.then((f) => f());
+    };
+  }, [targetAt, upload, uploadDir]);
+
+  const dropPane = dropTarget?.kind === "pane" ? panes[dropTarget.paneId] : undefined;
+  const dropLabel = dropPane
+    ? dropPane.launch.kind === "ssh"
+      ? dropPane.session && !dropPane.exited
+        ? `Upload to ${dropPane.launch.target.user}@${dropPane.launch.target.host}:${dropPane.cwd ?? (dropPane.session && filesPath.current.get(dropPane.session.id)) ?? "~"}`
+        : "Not connected"
+      : "Paste the file paths"
+    : "";
+
+  const filesAvailable = focusedPane?.launch.kind === "ssh";
+
   return (
-    // Layout lives on an inner div: Fluent copies the provider's className onto
-    // its portal container (tooltips, menus), which would then cover the window.
-    <FluentProvider theme={dark ? webDarkTheme : webLightTheme} style={{ height: "100%" }}>
+    <>
       <div className={styles.root}>
         <div className={styles.header}>
           <Tooltip
@@ -406,6 +523,15 @@ function Shell() {
           </Menu>
 
           <div className={styles.spacer} />
+          <Tooltip content="Files on the server (Ctrl+Shift+E)" relationship="label">
+            <Button
+              appearance={filesOpen ? "secondary" : "subtle"}
+              size="small"
+              icon={<FolderRegular />}
+              disabled={!filesAvailable && !filesOpen}
+              onClick={() => setFilesOpen((v) => !v)}
+            />
+          </Tooltip>
           <Tooltip content="Settings (Ctrl+,)" relationship="label">
             <Button
               appearance={showSettings ? "secondary" : "subtle"}
@@ -449,7 +575,11 @@ function Shell() {
               </div>
             )}
             <div ref={bodyRef} className={styles.body}>
-              <PaneArea ws={ws} visible={!showSettings} />
+              <PaneArea
+                ws={ws}
+                visible={!showSettings}
+                drop={dropTarget?.kind === "pane" ? { paneId: dropTarget.paneId, label: dropLabel } : null}
+              />
               {tabs.length === 0 && !showSettings && ready && (
                 <div className={styles.empty}>
                   <Subtitle2>No open sessions</Subtitle2>
@@ -468,19 +598,59 @@ function Shell() {
               )}
               {showSettings && <SettingsPage onClose={() => setShowSettings(false)} />}
             </div>
+            {transfers.panelOpen && <TransfersPanel />}
           </div>
+          {filesOpen && !showSettings && (
+            <FilesPanel
+              pane={focusedPane}
+              width={filesWidth}
+              dropping={dropTarget?.kind === "files"}
+              onResize={(w) => {
+                setFilesWidth(w);
+                try {
+                  localStorage.setItem(FILES_WIDTH_KEY, String(w));
+                } catch {
+                  // Not remembered; fine.
+                }
+              }}
+              onClose={() => setFilesOpen(false)}
+              onPathChange={(id, path) => filesPath.current.set(id, path)}
+            />
+          )}
         </div>
 
         <div className={styles.status}>
           <Caption1>
             {showSettings ? "Settings" : focusedPane ? paneStatus(focusedPane) : "HikariTerm"}
           </Caption1>
-          <Caption1>
-            {!showSettings && focusedPane?.cols ? `${focusedPane.cols} × ${focusedPane.rows}` : ""}
-          </Caption1>
+          <div className={styles.statusRight}>
+            <Caption1>
+              {!showSettings && focusedPane?.cols ? `${focusedPane.cols} × ${focusedPane.rows}` : ""}
+            </Caption1>
+            <TransfersButton />
+          </div>
         </div>
       </div>
-      <PromptHost />
-    </FluentProvider>
+    </>
+  );
+}
+
+/** Status-bar button that shows transfer activity and opens the panel. */
+function TransfersButton() {
+  const { transfers, active, panelOpen, setPanelOpen } = useTransfers();
+  if (transfers.length === 0 && !panelOpen) return null;
+  const running = transfers.filter((t) => !isFinished(t));
+  const total = running.reduce((n, t) => n + t.total, 0);
+  const done = running.reduce((n, t) => n + t.bytes, 0);
+  const pct = total > 0 ? Math.floor((done / total) * 100) : 0;
+  return (
+    <Button
+      size="small"
+      appearance={panelOpen ? "secondary" : "subtle"}
+      icon={<ArrowSwapRegular />}
+      onClick={() => setPanelOpen(!panelOpen)}
+    >
+      {active ? `${active} transferring · ${pct}%` : "Transfers"}
+    </Button>
   );
 }

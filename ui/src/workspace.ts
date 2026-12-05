@@ -26,6 +26,8 @@ export interface PaneState {
   rows?: number;
   /** Bumped to start the session again in the same pane. */
   generation: number;
+  /** Folder the shell last reported (OSC 7). */
+  cwd?: string;
 }
 
 export interface TabState {

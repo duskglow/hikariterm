@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use hikari_core::{Capabilities, CoreError, EventSink, Result, Transport, TransportEvent};
 use russh::ChannelMsg;
 use tokio::sync::mpsc;
@@ -28,7 +30,12 @@ pub struct SshTransport {
 
 impl SshTransport {
     /// Opens a PTY and shell on `conn`. Must be called inside a tokio runtime.
-    pub async fn open(conn: SshConnection, req: TerminalRequest, sink: EventSink) -> std::result::Result<Self, SshError> {
+    pub async fn open(
+        conn: impl Into<Arc<SshConnection>>,
+        req: TerminalRequest,
+        sink: EventSink,
+    ) -> std::result::Result<Self, SshError> {
+        let conn: Arc<SshConnection> = conn.into();
         let mut channel = conn.handle.channel_open_session().await?;
         for (k, v) in &req.env {
             let _ = channel.set_env(false, k.clone(), v.clone()).await;
@@ -40,7 +47,8 @@ impl SshTransport {
 
         let (tx, mut rx) = mpsc::unbounded_channel();
         tokio::spawn(async move {
-            // Owning `conn` keeps the connection (and any jump host) alive.
+            // Holding `conn` keeps the connection (and any jump host) alive while
+            // the shell runs; the app may hold another reference for SFTP.
             let conn = conn;
             let mut code = None;
             loop {

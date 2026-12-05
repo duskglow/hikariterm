@@ -14,6 +14,7 @@ export type ShortcutAction =
   | "focus-up"
   | "focus-down"
   | "toggle-sidebar"
+  | "toggle-files"
   | "open-settings";
 
 export function matchShortcut(e: KeyboardEvent): ShortcutAction | null {
@@ -23,6 +24,7 @@ export function matchShortcut(e: KeyboardEvent): ShortcutAction | null {
     if (code === "KeyT") return "new-tab";
     if (code === "KeyW") return "close-pane";
     if (code === "KeyB") return "toggle-sidebar";
+    if (code === "KeyE") return "toggle-files";
   }
   if (ctrl && !shift && !alt && code === "Comma") return "open-settings";
   if (alt && shift && !ctrl) {
@@ -56,5 +58,6 @@ export const SHORTCUT_HELP: [string, string][] = [
   ["Alt+Arrow keys", "Move focus between panes"],
   ["Ctrl+Shift+C / Ctrl+Shift+V", "Copy / paste"],
   ["Ctrl+Shift+B", "Show or hide the sidebar"],
+  ["Ctrl+Shift+E", "Show or hide the Files panel (SSH sessions)"],
   ["Ctrl+,", "Settings"],
 ];

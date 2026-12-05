@@ -8,6 +8,7 @@
 //! - User `mfa`: keyboard-interactive, password `test` then code `123456`.
 //! - Any user: public keys listed in `<home>/.ssh/authorized_keys`.
 //! - Shells are real local shells (PowerShell on Windows) in a PTY.
+//! - SFTP serves `<home>/files` as "/" (for the file browser and uploads).
 //! - `exec` requests run in a POSIX shell (Git Bash on Windows) with HOME set
 //!   to the server's own throwaway home, so "Install on server" works.
 //!
@@ -26,6 +27,9 @@ use russh::server::{self, Auth, Msg, Response, Server as _, Session, VerifiedPub
 use russh::{Channel, ChannelId};
 use tokio::net::TcpListener;
 
+#[path = "../tests/support/sftp_fs.rs"]
+mod sftp_fs;
+
 #[derive(Clone)]
 struct Dev {
     home: PathBuf,
@@ -33,6 +37,8 @@ struct Dev {
     /// Open shells and the size requested for each channel, per connection.
     ptys: Arc<Mutex<HashMap<ChannelId, Arc<PtyTransport>>>>,
     sizes: Arc<Mutex<HashMap<ChannelId, (u16, u16)>>>,
+    /// Session channel objects until they become a shell, exec or SFTP.
+    channels: Arc<Mutex<HashMap<ChannelId, Channel<Msg>>>>,
 }
 
 impl server::Server for Dev {
@@ -42,6 +48,7 @@ impl server::Server for Dev {
         Self {
             ptys: Arc::default(),
             sizes: Arc::default(),
+            channels: Arc::default(),
             ..self.clone()
         }
     }
@@ -100,12 +107,26 @@ impl server::Handler for Dev {
 
     async fn channel_open_session(
         &mut self,
-        _channel: Channel<Msg>,
+        channel: Channel<Msg>,
         reply: server::ChannelOpenHandle,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
+        self.channels.lock().insert(channel.id(), channel);
         reply.accept().await;
         Ok(())
+    }
+
+    async fn subsystem_request(&mut self, channel: ChannelId, name: &str, session: &mut Session) -> Result<(), Self::Error> {
+        let ch = self.channels.lock().remove(&channel);
+        match (name, ch) {
+            ("sftp", Some(ch)) => {
+                println!("sftp session started");
+                session.channel_success(channel)?;
+                russh_sftp::server::run(ch.into_stream(), sftp_fs::FsSftp::new(self.home.join("files"))).await;
+                Ok(())
+            }
+            _ => session.channel_failure(channel),
+        }
     }
 
     async fn pty_request(
@@ -125,6 +146,7 @@ impl server::Handler for Dev {
     }
 
     async fn shell_request(&mut self, channel: ChannelId, session: &mut Session) -> Result<(), Self::Error> {
+        self.channels.lock().remove(&channel);
         let (cols, rows) = self.sizes.lock().get(&channel).copied().unwrap_or((80, 24));
         let handle = session.handle();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TransportEvent>();
@@ -186,6 +208,7 @@ impl server::Handler for Dev {
     }
 
     async fn exec_request(&mut self, channel: ChannelId, data: &[u8], session: &mut Session) -> Result<(), Self::Error> {
+        self.channels.lock().remove(&channel);
         let command = String::from_utf8_lossy(data).into_owned();
         println!("exec: {command}");
         session.channel_success(channel)?;
@@ -251,6 +274,15 @@ async fn main() {
     let home = std::env::temp_dir().join("hikariterm-dev-sshd");
     let key = host_key(&home);
     let shell = detect_shells().into_iter().next().expect("no local shell found");
+    let files = home.join("files");
+    std::fs::create_dir_all(files.join("logs")).expect("create SFTP folder");
+    let sample = files.join("README.txt");
+    if !sample.exists() {
+        let _ = std::fs::write(&sample, "Files served over SFTP by the HikariTerm dev server.
+");
+        let _ = std::fs::write(files.join("logs").join("app.log"), "2026-12-04 12:00:00 started
+");
+    }
 
     let config = Arc::new(server::Config {
         keys: vec![key.clone()],
@@ -263,12 +295,14 @@ async fn main() {
     println!("  home:        {}", home.display());
     println!("  host key:    {}", key.public_key().fingerprint(Default::default()));
     println!("  shell:       {}", shell.name);
+    println!("  sftp root:   {}", files.display());
     println!("  users:       test/test (password), mfa (keyboard-interactive: test + 123456)");
     let mut server = Dev {
         home,
         shell,
         ptys: Arc::default(),
         sizes: Arc::default(),
+        channels: Arc::default(),
     };
     server.run_on_socket(config, &listener).await.expect("server failed");
 }

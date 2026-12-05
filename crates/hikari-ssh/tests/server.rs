@@ -17,6 +17,10 @@ use russh::server::{self, Auth, Msg, Response, Server as _, Session, VerifiedPub
 use russh::{Channel, ChannelId};
 use tokio::net::{TcpListener, TcpStream};
 
+mod support {
+    pub mod sftp_fs;
+}
+
 // ------------------------------------------------------------------ server
 
 #[derive(Clone)]
@@ -24,6 +28,10 @@ struct TestServer {
     allowed_key: Option<PublicKey>,
     /// Session channels; data on tunnel channels must not be echoed.
     sessions: Arc<Mutex<Vec<ChannelId>>>,
+    /// Session channel objects until they become a shell or an SFTP stream.
+    channels: Arc<Mutex<std::collections::HashMap<ChannelId, Channel<Msg>>>>,
+    /// Folder served over SFTP, if any.
+    sftp_root: Option<PathBuf>,
 }
 
 impl server::Server for TestServer {
@@ -77,8 +85,22 @@ impl server::Handler for TestServer {
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
         self.sessions.lock().push(channel.id());
+        self.channels.lock().insert(channel.id(), channel);
         reply.accept().await;
         Ok(())
+    }
+
+    async fn subsystem_request(&mut self, channel: ChannelId, name: &str, session: &mut Session) -> Result<(), Self::Error> {
+        let ch = self.channels.lock().remove(&channel);
+        match (name, ch, &self.sftp_root) {
+            ("sftp", Some(ch), Some(root)) => {
+                self.sessions.lock().retain(|c| *c != channel);
+                session.channel_success(channel)?;
+                russh_sftp::server::run(ch.into_stream(), support::sftp_fs::FsSftp::new(root.clone())).await;
+                Ok(())
+            }
+            _ => session.channel_failure(channel),
+        }
     }
 
     async fn pty_request(
@@ -96,6 +118,8 @@ impl server::Handler for TestServer {
     }
 
     async fn shell_request(&mut self, channel: ChannelId, session: &mut Session) -> Result<(), Self::Error> {
+        // Drop the channel object so its data goes to `data()` below.
+        self.channels.lock().remove(&channel);
         session.channel_success(channel)?;
         session.data(channel, b"welcome\r\n".to_vec())
     }
@@ -148,6 +172,10 @@ impl server::Handler for TestServer {
 }
 
 async fn start_server(allowed_key: Option<PublicKey>) -> u16 {
+    start_server_with(allowed_key, None).await
+}
+
+async fn start_server_with(allowed_key: Option<PublicKey>, sftp_root: Option<PathBuf>) -> u16 {
     let config = Arc::new(server::Config {
         keys: vec![PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap()],
         auth_rejection_time: Duration::from_millis(10),
@@ -160,6 +188,8 @@ async fn start_server(allowed_key: Option<PublicKey>) -> u16 {
         let mut s = TestServer {
             allowed_key,
             sessions: Arc::default(),
+            channels: Arc::default(),
+            sftp_root,
         };
         let _ = s.run_on_socket(config, &listener).await;
     });
@@ -396,4 +426,95 @@ async fn jump_host_tunnels_to_target() {
     .await
     .unwrap();
     term.close().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sftp_browse_upload_download_conflicts_and_cancel() {
+    use hikari_ssh::sftp::{self, Conflict, EntryKind, Progress};
+    use std::fs;
+    use tokio_util::sync::CancellationToken;
+
+    let remote_root = tempfile::tempdir().unwrap();
+    fs::write(remote_root.path().join("a.txt"), "old").unwrap();
+    fs::create_dir(remote_root.path().join("docs")).unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let big: Vec<u8> = (0..700_000u32).map(|i| (i % 251) as u8).collect(); // several chunks
+    fs::write(local.path().join("a.txt"), &big).unwrap();
+    fs::create_dir_all(local.path().join("project").join("sub")).unwrap();
+    fs::write(local.path().join("project").join("x.txt"), "x").unwrap();
+    fs::write(local.path().join("project").join("sub").join("y.bin"), [1u8, 2, 3]).unwrap();
+
+    let port = start_server_with(None, Some(remote_root.path().to_path_buf())).await;
+    let kh = tempfile::tempdir().unwrap();
+    let conn = connect(&target(port, "alice"), &ctx(kh.path().join("kh"), TestPrompter::new(Some("secret"))))
+        .await
+        .unwrap();
+    let s = sftp::open(&conn).await.unwrap();
+    assert_eq!(sftp::home(&s).await.unwrap(), "/");
+
+    // Folders first.
+    let entries = sftp::list(&s, "/").await.unwrap();
+    assert_eq!(entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["docs", "a.txt"]);
+    assert_eq!(entries[0].kind, EntryKind::Dir);
+
+    let last = std::sync::Arc::new(Mutex::new(Progress::default()));
+    let record = {
+        let last = last.clone();
+        move |p: Progress| *last.lock() = p
+    };
+    let never = CancellationToken::new();
+    let a = local.path().join("a.txt");
+
+    // Conflicts: keep both, skip, replace.
+    let kept = sftp::upload(&s, &a, "/", Conflict::Rename, &never, &record).await.unwrap();
+    assert_eq!(kept.as_deref(), Some("/a (1).txt"));
+    assert_eq!(fs::read(remote_root.path().join("a (1).txt")).unwrap(), big);
+    let p = *last.lock();
+    assert_eq!((p.bytes, p.total, p.files_done), (big.len() as u64, big.len() as u64, 1));
+
+    assert_eq!(sftp::upload(&s, &a, "/", Conflict::Skip, &never, &record).await.unwrap(), None);
+    assert_eq!(fs::read_to_string(remote_root.path().join("a.txt")).unwrap(), "old");
+    sftp::upload(&s, &a, "/", Conflict::Overwrite, &never, &record).await.unwrap();
+    assert_eq!(fs::read(remote_root.path().join("a.txt")).unwrap(), big);
+
+    // Folders upload recursively.
+    let up = sftp::upload(&s, &local.path().join("project"), "/docs", Conflict::Rename, &never, &record)
+        .await
+        .unwrap();
+    assert_eq!(up.as_deref(), Some("/docs/project"));
+    assert_eq!(fs::read(remote_root.path().join("docs/project/sub/y.bin")).unwrap(), [1, 2, 3]);
+    assert_eq!(last.lock().files_total, 2);
+
+    // And download recursively; a second copy is kept beside the first.
+    let dl = tempfile::tempdir().unwrap();
+    let got = sftp::download(&s, "/docs/project", dl.path(), Conflict::Rename, &never, &record)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fs::read_to_string(got.join("x.txt")).unwrap(), "x");
+    assert_eq!(fs::read(got.join("sub").join("y.bin")).unwrap(), [1, 2, 3]);
+    let again = sftp::download(&s, "/docs/project", dl.path(), Conflict::Rename, &never, &record)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.file_name().unwrap(), "project (1)");
+    let file = sftp::download(&s, "/a.txt", dl.path(), Conflict::Overwrite, &never, &record)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fs::read(file).unwrap(), big);
+
+    // Cancelling leaves no partial files behind on either side.
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    let err = sftp::upload(&s, &a, "/docs", Conflict::Overwrite, &cancelled, &record).await;
+    assert!(matches!(err, Err(SshError::Cancelled)));
+    assert!(!remote_root.path().join("docs/a.txt").exists());
+    let err = sftp::download(&s, "/a.txt", local.path(), Conflict::Rename, &cancelled, &record).await;
+    assert!(matches!(err, Err(SshError::Cancelled)));
+    assert!(fs::read_dir(local.path()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".part")));
+
+    // Recursive delete.
+    sftp::remove_recursive(&s, "/docs/project").await.unwrap();
+    assert!(!remote_root.path().join("docs/project").exists());
 }

@@ -1,11 +1,14 @@
 mod commands;
 mod settings;
+mod sftp;
 mod ssh;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use hikari_config::{Config, ConfigStore, LoadReport, SessionTree};
-use hikari_core::SessionManager;
+use hikari_core::{SessionId, SessionManager};
 use hikari_pty::ShellProfile;
 use parking_lot::Mutex;
 use tauri::{Manager, RunEvent};
@@ -23,6 +26,11 @@ pub struct AppState {
     /// Where SSH keys and known_hosts live (the settings folder).
     pub data_dir: PathBuf,
     pub prompts: ssh::PromptBroker,
+    /// Live SSH connections by session, for opening SFTP next to the shell.
+    pub ssh_connections: Mutex<HashMap<SessionId, Arc<hikari_ssh::SshConnection>>>,
+    /// Open SFTP sessions, created on first use.
+    pub sftp: Mutex<HashMap<SessionId, Arc<hikari_ssh::sftp::Sftp>>>,
+    pub transfers: sftp::Transfers,
 }
 
 impl AppState {
@@ -52,6 +60,9 @@ impl AppState {
             load_report: report,
             data_dir,
             prompts: ssh::PromptBroker::default(),
+            ssh_connections: Mutex::default(),
+            sftp: Mutex::default(),
+            transfers: sftp::Transfers::default(),
         }
     }
 }
@@ -87,6 +98,17 @@ pub fn run() {
             ssh::save_password,
             ssh::forget_password,
             ssh::ssh_paths,
+            sftp::sftp_home,
+            sftp::sftp_list,
+            sftp::sftp_existing,
+            sftp::local_existing,
+            sftp::sftp_mkdir,
+            sftp::sftp_rename,
+            sftp::sftp_delete,
+            sftp::downloads_dir,
+            sftp::start_upload,
+            sftp::start_download,
+            sftp::cancel_transfer,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build HikariTerm");

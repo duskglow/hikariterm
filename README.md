@@ -8,7 +8,7 @@ Built with Tauri 2 (Rust backend), React + Fluent UI, and xterm.js.
 
 ## Status
 
-Milestones 1 to 3 are in place:
+Milestones 1 to 4 are in place:
 
 - Tabbed local shells through ConPTY. PowerShell 7, Windows PowerShell, cmd,
   Git Bash and WSL distros are detected automatically, and custom shell
@@ -38,8 +38,39 @@ Milestones 1 to 3 are in place:
   `authorized_keys` in one click.
 - Passwords and key passphrases are saved only in Windows Credential Manager
   (Secret Service on Linux), and only when you ask.
+- File transfer over SFTP on the same SSH connection (no second sign-in):
+  - Drop files or folders from Explorer onto an SSH terminal to upload them
+    into the shell's current folder (see below), or onto the Files panel to
+    upload into the folder it shows. Dropping onto a local terminal types the
+    quoted paths instead.
+  - Files panel (Ctrl+Shift+E): browse the server, go to the terminal's
+    folder, create folders, rename, delete (with confirmation), upload files
+    or folders, and download selections. Double-click a file to download it.
+  - Transfers panel: progress, speed, cancel, and "show in folder" for
+    downloads. Two transfers run at a time per session; the rest queue.
+  - Name clashes ask once per drop: Replace, Keep both ("name (1).ext"), Skip
+    existing, or Cancel. Folders are merged and copied recursively.
+  - Downloads are written to a `.part` file and renamed when complete;
+    cancelled uploads and downloads leave no partial files.
 
-SFTP, the AI assistant and MCP follow; see the milestones below.
+The AI assistant and MCP follow; see the milestones below.
+
+### Uploading into the shell's current folder
+
+HikariTerm follows the remote shell's folder when the shell reports it with
+the standard OSC 7 sequence (many distributions do this already for GNOME
+Terminal). Without it, drops go to the folder shown in the Files panel, or to
+your home folder. To turn it on, add this to the server's shell startup file:
+
+```bash
+# ~/.bashrc
+PROMPT_COMMAND='printf "\033]7;file://%s%s\007" "$HOSTNAME" "$PWD"'${PROMPT_COMMAND:+;$PROMPT_COMMAND}
+```
+
+```bash
+# ~/.zshrc
+chpwd() { printf '\033]7;file://%s%s\007' "$HOST" "$PWD"; }; chpwd
+```
 
 ## Prerequisites
 
@@ -69,11 +100,13 @@ cargo run -p hikari-ssh --example dev_server
 Then quick-connect to `test@127.0.0.1:2222` (password `test`), or
 `mfa@127.0.0.1:2222` for a two-step keyboard-interactive sign-in (password
 `test`, code `123456`). "Install on server" works against it too (it runs the
-command in Git Bash with a throwaway home folder). It listens on localhost
-only and is for development.
+command in Git Bash with a throwaway home folder), and it serves SFTP from a
+`files` folder with a few sample files. It listens on localhost only and is
+for development.
 
 The SSH crate's tests run a similar server in-process, so `cargo test` covers
-host key trust, every sign-in method, the terminal channel and jump hosts.
+host key trust, every sign-in method, the terminal channel, jump hosts, and
+SFTP browsing, transfers, name clashes and cancellation.
 
 ## Settings files
 
@@ -117,6 +150,7 @@ go to the OS credential store, and only when you ask.
 | Alt+Arrow keys | Move focus between panes |
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste |
 | Ctrl+Shift+B | Show or hide the sidebar |
+| Ctrl+Shift+E | Show or hide the Files panel (SSH sessions) |
 | Ctrl+, | Settings |
 | Right-click | Copy the selection, or paste (configurable) |
 | Middle-click a tab | Close it |
@@ -126,7 +160,7 @@ go to the OS credential store, and only when you ask.
 1. Skeleton: local shells in tabs ✅
 2. Layered config (global, folder, session), settings UI, session tree, themes and fonts, split panes ✅
 3. SSH: all auth methods, known_hosts, key manager, OS keyring ✅ (port forwarding moves to a later milestone)
-4. SFTP upload and download, drag and drop, transfers panel
+4. SFTP upload and download, drag and drop, transfers panel ✅
 5. AI assistant: Anthropic, OpenAI-compatible and Ollama providers
 6. MCP server with permission prompts, audit log, stdio bridge and HTTP mode
 7. Packaging: installers, updater, CI for Windows and Linux

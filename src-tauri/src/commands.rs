@@ -104,6 +104,8 @@ pub fn resize_session(state: State<'_, AppState>, id: SessionId, cols: u16, rows
 
 #[tauri::command]
 pub fn close_session(state: State<'_, AppState>, id: SessionId) -> CmdResult<()> {
+    state.ssh_connections.lock().remove(&id);
+    state.sftp.lock().remove(&id);
     state.sessions.close(id).map_err(err)
 }
 

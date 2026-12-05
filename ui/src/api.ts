@@ -57,6 +57,36 @@ export interface SshPaths {
 /** Error text from `import_key` when the key needs its passphrase. */
 export const NEEDS_PASSPHRASE = "needs-passphrase";
 
+export interface RemoteEntry {
+  name: string;
+  path: string;
+  kind: "file" | "dir" | "symlink" | "other";
+  size: number;
+  /** Unix seconds. */
+  modified: number | null;
+  permissions: string | null;
+}
+
+/** What to do when the destination already has an item with the same name. */
+export type Conflict = "overwrite" | "rename" | "skip";
+
+export interface TransferEvent {
+  id: number;
+  sessionId: number;
+  direction: "upload" | "download";
+  name: string;
+  source: string;
+  destination: string;
+  state: "queued" | "running" | "done" | "skipped" | "failed" | "cancelled";
+  bytes: number;
+  total: number;
+  filesDone: number;
+  filesTotal: number;
+  skipped: number;
+  error: string | null;
+  result: string | null;
+}
+
 const withChannel = (onEvent: (e: SessionEvent) => void) => {
   const channel = new Channel<SessionEvent>();
   channel.onmessage = onEvent;
@@ -113,4 +143,21 @@ export const api = {
     invoke<void>("save_password", { sessionId, password }),
   forgetPassword: (sessionId: string) => invoke<void>("forget_password", { sessionId }),
   sshPaths: () => invoke<SshPaths>("ssh_paths"),
+
+  // SFTP.
+  sftpHome: (sessionId: number) => invoke<string>("sftp_home", { sessionId }),
+  sftpList: (sessionId: number, path: string) => invoke<RemoteEntry[]>("sftp_list", { sessionId, path }),
+  sftpExisting: (sessionId: number, dir: string, names: string[]) =>
+    invoke<string[]>("sftp_existing", { sessionId, dir, names }),
+  localExisting: (dir: string, names: string[]) => invoke<string[]>("local_existing", { dir, names }),
+  sftpMkdir: (sessionId: number, path: string) => invoke<void>("sftp_mkdir", { sessionId, path }),
+  sftpRename: (sessionId: number, from: string, to: string) =>
+    invoke<void>("sftp_rename", { sessionId, from, to }),
+  sftpDelete: (sessionId: number, path: string) => invoke<void>("sftp_delete", { sessionId, path }),
+  downloadsDir: () => invoke<string | null>("downloads_dir"),
+  startUpload: (sessionId: number, localPaths: string[], remoteDir: string, conflict: Conflict) =>
+    invoke<number[]>("start_upload", { sessionId, localPaths, remoteDir, conflict }),
+  startDownload: (sessionId: number, remotePaths: string[], localDir: string, conflict: Conflict) =>
+    invoke<number[]>("start_download", { sessionId, remotePaths, localDir, conflict }),
+  cancelTransfer: (id: number) => invoke<void>("cancel_transfer", { id }),
 };

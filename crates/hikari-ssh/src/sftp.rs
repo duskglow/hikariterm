@@ -1,0 +1,547 @@
+//! SFTP: browsing remote folders and copying files both ways, with
+//! progress, cancellation and a policy for names that already exist.
+//!
+//! Remote paths are POSIX strings ("/home/me/file.txt"); local paths are
+//! native [`Path`]s.
+
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use russh_sftp::client::SftpSession;
+use russh_sftp::protocol::FileType;
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_util::sync::CancellationToken;
+
+use crate::{SshConnection, SshError};
+
+const CHUNK: usize = 256 * 1024;
+
+pub use russh_sftp::client::SftpSession as Sftp;
+
+/// Opens an SFTP session on an existing connection.
+pub async fn open(conn: &SshConnection) -> Result<SftpSession, SshError> {
+    let channel = conn.handle.channel_open_session().await?;
+    channel.request_subsystem(true, "sftp").await?;
+    SftpSession::new(channel.into_stream())
+        .await
+        .map_err(|e| SshError::Protocol(format!("the server did not start SFTP: {e}")))
+}
+
+fn sftp_err(e: russh_sftp::client::error::Error) -> SshError {
+    SshError::Protocol(e.to_string())
+}
+
+// ------------------------------------------------------------------ browse
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EntryKind {
+    File,
+    Dir,
+    Symlink,
+    Other,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteEntry {
+    pub name: String,
+    pub path: String,
+    pub kind: EntryKind,
+    pub size: u64,
+    /// Unix seconds.
+    pub modified: Option<u64>,
+    /// "rwxr-xr-x" style, when the server reports permissions.
+    pub permissions: Option<String>,
+}
+
+fn kind_of(t: FileType) -> EntryKind {
+    match t {
+        FileType::File => EntryKind::File,
+        FileType::Dir => EntryKind::Dir,
+        FileType::Symlink => EntryKind::Symlink,
+        FileType::Other => EntryKind::Other,
+    }
+}
+
+fn mode_string(mode: u32) -> String {
+    let bits = [(0o400, 'r'), (0o200, 'w'), (0o100, 'x'), (0o040, 'r'), (0o020, 'w'), (0o010, 'x'), (0o004, 'r'), (0o002, 'w'), (0o001, 'x')];
+    bits.iter().map(|&(b, c)| if mode & b != 0 { c } else { '-' }).collect()
+}
+
+/// Joins a remote directory and a name with exactly one '/'.
+pub fn join(dir: &str, name: &str) -> String {
+    if dir.is_empty() || dir == "." {
+        name.to_string()
+    } else if dir.ends_with('/') {
+        format!("{dir}{name}")
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+/// The parent of a remote path ("/a/b" -> "/a", "/a" -> "/").
+pub fn parent(path: &str) -> String {
+    let trimmed = path.trim_end_matches('/');
+    match trimmed.rfind('/') {
+        Some(0) => "/".into(),
+        Some(i) => trimmed[..i].into(),
+        None => ".".into(),
+    }
+}
+
+/// The user's home directory on the server.
+pub async fn home(sftp: &SftpSession) -> Result<String, SshError> {
+    sftp.canonicalize(".").await.map_err(sftp_err)
+}
+
+/// Lists a remote folder: folders first, then by name.
+pub async fn list(sftp: &SftpSession, dir: &str) -> Result<Vec<RemoteEntry>, SshError> {
+    let mut out: Vec<RemoteEntry> = sftp
+        .read_dir(dir)
+        .await
+        .map_err(sftp_err)?
+        .filter(|e| e.file_name() != "." && e.file_name() != "..")
+        .map(|e| {
+            let meta = e.metadata();
+            let name = e.file_name();
+            RemoteEntry {
+                path: join(dir, &name),
+                name,
+                kind: kind_of(e.file_type()),
+                size: meta.size.unwrap_or(0),
+                modified: meta.mtime.map(u64::from),
+                permissions: meta.permissions.map(mode_string),
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        (b.kind == EntryKind::Dir)
+            .cmp(&(a.kind == EntryKind::Dir))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(out)
+}
+
+/// Deletes a file, or a folder and everything in it.
+pub async fn remove_recursive(sftp: &SftpSession, path: &str) -> Result<(), SshError> {
+    let meta = sftp.symlink_metadata(path).await.map_err(sftp_err)?;
+    if meta.file_type() == FileType::Dir {
+        for entry in list(sftp, path).await? {
+            Box::pin(remove_recursive(sftp, &entry.path)).await?;
+        }
+        sftp.remove_dir(path).await.map_err(sftp_err)
+    } else {
+        sftp.remove_file(path).await.map_err(sftp_err)
+    }
+}
+
+// --------------------------------------------------------------- transfers
+
+/// What to do when the destination already has an item with the same name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Conflict {
+    Overwrite,
+    /// Keep both: the new copy gets a name like "report (1).txt".
+    Rename,
+    Skip,
+}
+
+/// Running totals, reported as a transfer goes.
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    pub bytes: u64,
+    pub total: u64,
+    pub files_done: u32,
+    pub files_total: u32,
+    pub skipped: u32,
+}
+
+/// "name.ext" -> "name (n).ext"; dotfiles and extensionless names get the suffix at the end.
+pub fn numbered(name: &str, n: u32) -> String {
+    match name.rfind('.') {
+        Some(i) if i > 0 => format!("{} ({n}){}", &name[..i], &name[i..]),
+        _ => format!("{name} ({n})"),
+    }
+}
+
+/// One file to copy, discovered by walking the source.
+struct Item {
+    /// Path relative to the transfer root, '/'-separated.
+    rel: String,
+    size: u64,
+}
+
+fn walk_local(root: &Path) -> std::io::Result<(Vec<Item>, Vec<String>)> {
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    fn go(base: &Path, dir: &Path, files: &mut Vec<Item>, dirs: &mut Vec<String>) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            let rel = path
+                .strip_prefix(base)
+                .unwrap_or(&path)
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            let meta = entry.metadata()?;
+            if meta.is_dir() {
+                dirs.push(rel);
+                go(base, &path, files, dirs)?;
+            } else if meta.is_file() {
+                files.push(Item { rel, size: meta.len() });
+            }
+        }
+        Ok(())
+    }
+    go(root, root, &mut files, &mut dirs)?;
+    Ok((files, dirs))
+}
+
+async fn walk_remote(sftp: &SftpSession, root: &str) -> Result<(Vec<Item>, Vec<String>), SshError> {
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    let mut stack = vec![String::new()];
+    while let Some(rel_dir) = stack.pop() {
+        let dir = if rel_dir.is_empty() { root.to_string() } else { join(root, &rel_dir) };
+        for e in list(sftp, &dir).await? {
+            let rel = if rel_dir.is_empty() { e.name.clone() } else { format!("{rel_dir}/{}", e.name) };
+            match e.kind {
+                EntryKind::Dir => {
+                    dirs.push(rel.clone());
+                    stack.push(rel);
+                }
+                EntryKind::File => files.push(Item { rel, size: e.size }),
+                // Symlinks are followed only if they point at files.
+                EntryKind::Symlink => {
+                    if let Ok(m) = sftp.metadata(join(root, &rel)).await {
+                        if m.file_type() == FileType::File {
+                            files.push(Item { rel, size: m.size.unwrap_or(0) });
+                        }
+                    }
+                }
+                EntryKind::Other => {}
+            }
+        }
+    }
+    Ok((files, dirs))
+}
+
+/// Picks the destination name for `name` in a folder according to `policy`.
+/// Returns `None` to skip.
+async fn resolve_name<F, Fut>(name: &str, policy: Conflict, exists: F) -> Option<String>
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    if !exists(name.to_string()).await {
+        return Some(name.to_string());
+    }
+    match policy {
+        Conflict::Overwrite => Some(name.to_string()),
+        Conflict::Skip => None,
+        Conflict::Rename => {
+            for n in 1..10_000 {
+                let candidate = numbered(name, n);
+                if !exists(candidate.clone()).await {
+                    return Some(candidate);
+                }
+            }
+            None
+        }
+    }
+}
+
+/// Uploads a local file or folder into `remote_dir`. Returns the remote path
+/// of the copied item.
+pub async fn upload(
+    sftp: &SftpSession,
+    local: &Path,
+    remote_dir: &str,
+    policy: Conflict,
+    cancel: &CancellationToken,
+    progress: &(dyn Fn(Progress) + Send + Sync),
+) -> Result<Option<String>, SshError> {
+    let name = local
+        .file_name()
+        .ok_or_else(|| SshError::Protocol(format!("{} has no file name", local.display())))?
+        .to_string_lossy()
+        .into_owned();
+    let meta = tokio::fs::metadata(local).await?;
+    let is_dir = meta.is_dir();
+
+    // A folder that already exists is merged into; its files follow the policy.
+    let exists = |n: String| async move { sftp.try_exists(join(remote_dir, &n)).await.unwrap_or(false) };
+    let target_name = if is_dir && policy != Conflict::Rename {
+        name.clone()
+    } else {
+        match resolve_name(&name, policy, exists).await {
+            Some(n) => n,
+            None => {
+                progress(Progress { skipped: 1, ..Default::default() });
+                return Ok(None);
+            }
+        }
+    };
+    let target = join(remote_dir, &target_name);
+
+    let (items, dirs) = if is_dir {
+        let local = local.to_path_buf();
+        tokio::task::spawn_blocking(move || walk_local(&local))
+            .await
+            .map_err(|e| SshError::Protocol(e.to_string()))??
+    } else {
+        (vec![Item { rel: String::new(), size: meta.len() }], Vec::new())
+    };
+
+    let mut p = Progress {
+        total: items.iter().map(|i| i.size).sum(),
+        files_total: items.len() as u32,
+        ..Default::default()
+    };
+    progress(p);
+
+    if is_dir {
+        if !sftp.try_exists(&target).await.unwrap_or(false) {
+            sftp.create_dir(&target).await.map_err(sftp_err)?;
+        }
+        for d in &dirs {
+            let path = join(&target, d);
+            if !sftp.try_exists(&path).await.unwrap_or(false) {
+                sftp.create_dir(&path).await.map_err(sftp_err)?;
+            }
+        }
+    }
+
+    for item in &items {
+        if cancel.is_cancelled() {
+            return Err(SshError::Cancelled);
+        }
+        let (src, dest) = if is_dir {
+            let src = item.rel.split('/').fold(local.to_path_buf(), |acc, part| acc.join(part));
+            let dir = join(&target, &parent_rel(&item.rel));
+            let file = last_rel(&item.rel);
+            let exists = |n: String| {
+                let dir = dir.clone();
+                async move { sftp.try_exists(join(&dir, &n)).await.unwrap_or(false) }
+            };
+            match resolve_name(&file, policy, exists).await {
+                Some(n) => (src, join(&dir, &n)),
+                None => {
+                    p.skipped += 1;
+                    p.bytes += item.size;
+                    progress(p);
+                    continue;
+                }
+            }
+        } else {
+            (local.to_path_buf(), target.clone())
+        };
+        copy_up(sftp, &src, &dest, cancel, &mut p, progress).await?;
+        p.files_done += 1;
+        progress(p);
+    }
+    Ok(Some(target))
+}
+
+fn parent_rel(rel: &str) -> String {
+    rel.rfind('/').map(|i| rel[..i].to_string()).unwrap_or_default()
+}
+
+fn last_rel(rel: &str) -> String {
+    rel.rsplit('/').next().unwrap_or(rel).to_string()
+}
+
+async fn copy_up(
+    sftp: &SftpSession,
+    src: &Path,
+    dest: &str,
+    cancel: &CancellationToken,
+    p: &mut Progress,
+    progress: &(dyn Fn(Progress) + Send + Sync),
+) -> Result<(), SshError> {
+    let mut input = tokio::fs::File::open(src).await?;
+    let mut output = sftp.create(dest).await.map_err(sftp_err)?;
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        if cancel.is_cancelled() {
+            drop(output);
+            let _ = sftp.remove_file(dest).await;
+            return Err(SshError::Cancelled);
+        }
+        let n = input.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        output.write_all(&buf[..n]).await?;
+        p.bytes += n as u64;
+        progress(*p);
+    }
+    output.shutdown().await?;
+    Ok(())
+}
+
+/// Downloads a remote file or folder into `local_dir`. Returns the local
+/// path of the copied item.
+pub async fn download(
+    sftp: &SftpSession,
+    remote: &str,
+    local_dir: &Path,
+    policy: Conflict,
+    cancel: &CancellationToken,
+    progress: &(dyn Fn(Progress) + Send + Sync),
+) -> Result<Option<PathBuf>, SshError> {
+    let name = last_rel(remote.trim_end_matches('/'));
+    let meta = sftp.metadata(remote).await.map_err(sftp_err)?;
+    let is_dir = meta.file_type() == FileType::Dir;
+
+    let exists = |n: String| async move { local_dir.join(n).exists() };
+    let target_name = if is_dir && policy != Conflict::Rename {
+        name.clone()
+    } else {
+        match resolve_name(&name, policy, exists).await {
+            Some(n) => n,
+            None => {
+                progress(Progress { skipped: 1, ..Default::default() });
+                return Ok(None);
+            }
+        }
+    };
+    let target = local_dir.join(&target_name);
+
+    let (items, dirs) = if is_dir {
+        walk_remote(sftp, remote).await?
+    } else {
+        (vec![Item { rel: String::new(), size: meta.size.unwrap_or(0) }], Vec::new())
+    };
+    let mut p = Progress {
+        total: items.iter().map(|i| i.size).sum(),
+        files_total: items.len() as u32,
+        ..Default::default()
+    };
+    progress(p);
+
+    if is_dir {
+        tokio::fs::create_dir_all(&target).await?;
+        for d in &dirs {
+            tokio::fs::create_dir_all(d.split('/').fold(target.clone(), |acc, part| acc.join(part))).await?;
+        }
+    }
+
+    for item in &items {
+        if cancel.is_cancelled() {
+            return Err(SshError::Cancelled);
+        }
+        let (src, dest) = if is_dir {
+            let dir = parent_rel(&item.rel)
+                .split('/')
+                .filter(|s| !s.is_empty())
+                .fold(target.clone(), |acc, part| acc.join(part));
+            let file = last_rel(&item.rel);
+            let check = dir.clone();
+            let exists = move |n: String| {
+                let check = check.clone();
+                async move { check.join(n).exists() }
+            };
+            match resolve_name(&file, policy, exists).await {
+                Some(n) => (join(remote, &item.rel), dir.join(n)),
+                None => {
+                    p.skipped += 1;
+                    p.bytes += item.size;
+                    progress(p);
+                    continue;
+                }
+            }
+        } else {
+            (remote.to_string(), target.clone())
+        };
+        copy_down(sftp, &src, &dest, cancel, &mut p, progress).await?;
+        p.files_done += 1;
+        progress(p);
+    }
+    Ok(Some(target))
+}
+
+async fn copy_down(
+    sftp: &SftpSession,
+    src: &str,
+    dest: &Path,
+    cancel: &CancellationToken,
+    p: &mut Progress,
+    progress: &(dyn Fn(Progress) + Send + Sync),
+) -> Result<(), SshError> {
+    let mut input = sftp.open(src).await.map_err(sftp_err)?;
+    // Write to a temporary name so an interrupted download never looks complete.
+    let partial = dest.with_file_name(format!(
+        "{}.part",
+        dest.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
+    ));
+    let mut output = tokio::fs::File::create(&partial).await?;
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        if cancel.is_cancelled() {
+            drop(output);
+            let _ = tokio::fs::remove_file(&partial).await;
+            return Err(SshError::Cancelled);
+        }
+        let n = input.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        output.write_all(&buf[..n]).await?;
+        p.bytes += n as u64;
+        progress(*p);
+    }
+    output.flush().await?;
+    drop(output);
+    if dest.exists() {
+        tokio::fs::remove_file(dest).await?;
+    }
+    tokio::fs::rename(&partial, dest).await?;
+    Ok(())
+}
+
+/// Seconds since the Unix epoch for a local file, for listings.
+pub fn local_mtime(path: &Path) -> Option<u64> {
+    std::fs::metadata(path)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths() {
+        assert_eq!(join("/home/me", "a.txt"), "/home/me/a.txt");
+        assert_eq!(join("/", "etc"), "/etc");
+        assert_eq!(join("/x/", "y"), "/x/y");
+        assert_eq!(parent("/home/me/a.txt"), "/home/me");
+        assert_eq!(parent("/home"), "/");
+        assert_eq!(parent("/home/me/"), "/home");
+    }
+
+    #[test]
+    fn numbering() {
+        assert_eq!(numbered("report.txt", 1), "report (1).txt");
+        assert_eq!(numbered("archive.tar.gz", 2), "archive.tar (2).gz");
+        assert_eq!(numbered(".bashrc", 1), ".bashrc (1)");
+        assert_eq!(numbered("Makefile", 3), "Makefile (3)");
+    }
+
+    #[test]
+    fn modes() {
+        assert_eq!(mode_string(0o755), "rwxr-xr-x");
+        assert_eq!(mode_string(0o640), "rw-r-----");
+    }
+}

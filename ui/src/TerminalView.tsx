@@ -35,6 +35,8 @@ export interface TerminalViewProps {
   onSize: (cols: number, rows: number) => void;
   /** Start the session again (Enter after it has ended). */
   onRestart: () => void;
+  /** Current folder reported by the shell (OSC 7), as a path on that machine. */
+  onCwd: (path: string) => void;
 }
 
 /** A bare family name gets fallbacks; a full CSS list is used as is. */
@@ -181,6 +183,18 @@ export function TerminalView(props: TerminalViewProps) {
       term.onData(send),
       term.onBinary(send),
       term.onTitleChange((t) => propsRef.current.onTitle(t)),
+      // OSC 7: "file://host/path" from shells set up to report their folder.
+      term.parser.registerOscHandler(7, (data) => {
+        const m = /^file:\/\/[^/]*(\/.*)$/.exec(data);
+        if (m) {
+          try {
+            propsRef.current.onCwd(decodeURIComponent(m[1]));
+          } catch {
+            propsRef.current.onCwd(m[1]);
+          }
+        }
+        return true;
+      }),
       term.onResize(({ cols, rows }) => {
         propsRef.current.onSize(cols, rows);
         if (sessionId !== null) void api.resizeSession(sessionId, cols, rows).catch(() => {});

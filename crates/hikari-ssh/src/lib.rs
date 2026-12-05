@@ -14,6 +14,7 @@ pub mod keys;
 pub mod known_hosts;
 mod prompt;
 pub mod secrets;
+pub mod sftp;
 mod transport;
 
 pub use client::{connect, ConnectContext, SshConnection, SshTarget};

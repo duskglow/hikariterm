@@ -219,7 +219,7 @@ pub async fn open_ssh_session(
         app: app.clone(),
         status: Box::new(move |m| status_sink(TransportEvent::Data(format!("\x1b[2m{m}\x1b[0m\r\n").into_bytes()))),
     });
-    let conn = hikari_ssh::connect(&target, &context(&state, prompter)).await.map_err(err)?;
+    let conn = Arc::new(hikari_ssh::connect(&target, &context(&state, prompter)).await.map_err(err)?);
 
     let term_request = TerminalRequest {
         term: request.term.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "xterm-256color".into()),
@@ -230,10 +230,13 @@ pub async fn open_ssh_session(
             ("TERM_PROGRAM".into(), "HikariTerm".into()),
         ],
     };
-    let transport = SshTransport::open(conn, term_request, pending.sink.clone())
+    let transport = SshTransport::open(conn.clone(), term_request, pending.sink.clone())
         .await
         .map_err(err)?;
-    Ok(state.sessions.finish(pending, Box::new(transport)).info())
+    let session = state.sessions.finish(pending, Box::new(transport));
+    // Kept so SFTP can open more channels on the same connection.
+    state.ssh_connections.lock().insert(session.id, conn);
+    Ok(session.info())
 }
 
 // --------------------------------------------------------------------- keys
