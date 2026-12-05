@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Terminal } from "@xterm/xterm";
+import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -7,29 +7,78 @@ import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, type SessionInfo, type ShellProfile } from "./api";
-import { hikariDark, hikariLight } from "./terminalThemes";
+import { api, type SessionInfo } from "./api";
+import type { ResolvedTerminal } from "./config/types";
+import { isAppShortcut } from "./shortcuts";
 
 const isWindows = navigator.userAgent.includes("Windows");
+const FALLBACK_FONTS = '"Cascadia Mono", Consolas, "Courier New", monospace';
+
+/** What to start in this pane. */
+export interface Launch {
+  profileId: string;
+  cwd?: string;
+  title: string;
+  /** Saved session this pane came from, for settings and the tab title. */
+  savedSessionId?: string;
+}
 
 export interface TerminalViewProps {
-  profile: ShellProfile;
-  active: boolean;
-  dark: boolean;
+  launch: Launch;
+  settings: ResolvedTerminal;
+  theme: ITheme;
+  visible: boolean;
+  focused: boolean;
+  onFocus: () => void;
   onOpened: (info: SessionInfo) => void;
   onExit: (code: number | null) => void;
   onTitle: (title: string) => void;
   onSize: (cols: number, rows: number) => void;
 }
 
-/** Keys the app handles itself; they are never sent to the shell. */
-export function isAppShortcut(e: KeyboardEvent): boolean {
-  if (e.ctrlKey && e.key === "Tab") return true;
-  if (e.ctrlKey && e.shiftKey && ["T", "W", "C", "V"].includes(e.key.toUpperCase())) return true;
-  return false;
+/** A bare family name gets fallbacks; a full CSS list is used as is. */
+function fontStack(family: string): string {
+  return family.includes(",") ? family : `"${family.replace(/"/g, "")}", ${FALLBACK_FONTS}`;
+}
+
+type XtermWeight = Terminal["options"]["fontWeight"];
+
+function applySettings(term: Terminal, s: ResolvedTerminal, theme: ITheme) {
+  const o = term.options;
+  o.fontFamily = fontStack(s.font_family);
+  o.fontSize = s.font_size;
+  o.fontWeight = s.font_weight as XtermWeight;
+  o.fontWeightBold = s.font_weight_bold as XtermWeight;
+  o.lineHeight = s.line_height;
+  o.letterSpacing = s.letter_spacing;
+  o.cursorStyle = s.cursor_style;
+  o.cursorBlink = s.cursor_blink;
+  o.scrollback = s.scrollback;
+  o.wordSeparator = s.word_separators;
+  o.drawBoldTextInBrightColors = s.bold_is_bright;
+  o.minimumContrastRatio = s.minimum_contrast_ratio;
+  o.theme = theme;
+}
+
+let audio: AudioContext | null = null;
+function beep() {
+  try {
+    audio ??= new AudioContext();
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.frequency.value = 880;
+    gain.gain.setValueAtTime(0.08, audio.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.15);
+    osc.connect(gain).connect(audio.destination);
+    osc.start();
+    osc.stop(audio.currentTime + 0.15);
+  } catch {
+    // No audio device; ignore.
+  }
 }
 
 export function TerminalView(props: TerminalViewProps) {
+  const wrapRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -37,26 +86,20 @@ export function TerminalView(props: TerminalViewProps) {
   const propsRef = useRef(props);
   propsRef.current = props;
 
-  // Create the terminal and spawn the shell once.
+  // Create the terminal and start the shell once.
   useEffect(() => {
     const host = hostRef.current!;
+    const wrap = wrapRef.current!;
     const term = new Terminal({
-      fontFamily: '"Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace',
-      fontSize: 14,
-      lineHeight: 1.1,
-      cursorBlink: true,
-      cursorStyle: "bar",
-      scrollback: 10000,
       allowProposedApi: true,
-      theme: props.dark ? hikariDark : hikariLight,
       windowsPty: isWindows ? { backend: "conpty" } : undefined,
     });
+    applySettings(term, props.settings, props.theme);
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.loadAddon(new SearchAddon());
     term.loadAddon(new WebLinksAddon((_e, uri) => void openUrl(uri)));
-    const unicode = new Unicode11Addon();
-    term.loadAddon(unicode);
+    term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
 
     term.open(host);
@@ -73,8 +116,8 @@ export function TerminalView(props: TerminalViewProps) {
 
     let sessionId: number | null = null;
     let closed = false;
-    // Input typed (or terminal replies such as ConPTY's cursor-position query)
-    // before the session id is known is queued, not dropped.
+    // Input sent before the session id is known (including ConPTY's startup
+    // cursor-position reply) is queued, not dropped.
     const pending: string[] = [];
     const send = (data: string) => {
       if (sessionId === null) pending.push(data);
@@ -94,23 +137,30 @@ export function TerminalView(props: TerminalViewProps) {
 
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== "keydown") return true;
-      if (e.ctrlKey && e.shiftKey && e.key.toUpperCase() === "C") {
+      if (e.ctrlKey && e.shiftKey && e.code === "KeyC") {
         copySelection();
         return false;
       }
-      if (e.ctrlKey && e.shiftKey && e.key.toUpperCase() === "V") {
+      if (e.ctrlKey && e.shiftKey && e.code === "KeyV") {
         void paste();
         return false;
       }
       return !isAppShortcut(e);
     });
 
-    // Right-click: copy if there is a selection, otherwise paste.
     const onContextMenu = (e: MouseEvent) => {
       e.preventDefault();
-      if (!copySelection()) void paste();
+      const mode = propsRef.current.settings.right_click;
+      if (mode === "copy-paste") {
+        if (!copySelection()) void paste();
+      } else if (mode === "paste") {
+        void paste();
+      }
     };
     host.addEventListener("contextmenu", onContextMenu);
+
+    const onPointerDown = () => propsRef.current.onFocus();
+    wrap.addEventListener("pointerdown", onPointerDown, true);
 
     const disposables = [
       term.onData(send),
@@ -120,25 +170,50 @@ export function TerminalView(props: TerminalViewProps) {
         propsRef.current.onSize(cols, rows);
         if (sessionId !== null) void api.resizeSession(sessionId, cols, rows).catch(() => {});
       }),
+      term.onSelectionChange(() => {
+        if (propsRef.current.settings.copy_on_select && term.hasSelection()) {
+          void writeText(term.getSelection());
+        }
+      }),
+      term.onBell(() => {
+        const bell = propsRef.current.settings.bell;
+        if (bell === "sound") beep();
+        if (bell === "visual") {
+          wrap.classList.remove("bell-flash");
+          void wrap.offsetWidth; // restart the animation
+          wrap.classList.add("bell-flash");
+        }
+      }),
     ];
 
+    const { launch } = props;
     api
-      .openLocalSession(props.profile.id, term.cols, term.rows, (ev) => {
-        switch (ev.type) {
-          case "data":
-            term.write(ev.data);
-            break;
-          case "exit":
-            term.write(
-              `\r\n\x1b[2m[process exited${ev.code !== null ? ` with code ${ev.code}` : ""}]\x1b[0m\r\n`,
-            );
-            propsRef.current.onExit(ev.code);
-            break;
-          case "error":
-            term.write(`\r\n\x1b[31m${ev.message}\x1b[0m\r\n`);
-            break;
-        }
-      })
+      .openLocalSession(
+        {
+          profileId: launch.profileId,
+          cwd: launch.cwd,
+          title: launch.title,
+          scrollback: props.settings.scrollback,
+          cols: term.cols,
+          rows: term.rows,
+        },
+        (ev) => {
+          switch (ev.type) {
+            case "data":
+              term.write(ev.data);
+              break;
+            case "exit":
+              term.write(
+                `\r\n\x1b[2m[process exited${ev.code !== null ? ` with code ${ev.code}` : ""}]\x1b[0m\r\n`,
+              );
+              propsRef.current.onExit(ev.code);
+              break;
+            case "error":
+              term.write(`\r\n\x1b[31m${ev.message}\x1b[0m\r\n`);
+              break;
+          }
+        },
+      )
       .then((info) => {
         if (closed) {
           void api.closeSession(info.id);
@@ -150,7 +225,7 @@ export function TerminalView(props: TerminalViewProps) {
         propsRef.current.onSize(term.cols, term.rows);
       })
       .catch((e) => {
-        term.write(`\x1b[31mFailed to start ${props.profile.name}: ${e}\x1b[0m\r\n`);
+        term.write(`\x1b[31mFailed to start ${launch.title}: ${e}\x1b[0m\r\n`);
         propsRef.current.onExit(null);
       });
 
@@ -161,38 +236,43 @@ export function TerminalView(props: TerminalViewProps) {
       closed = true;
       observer.disconnect();
       host.removeEventListener("contextmenu", onContextMenu);
+      wrap.removeEventListener("pointerdown", onPointerDown, true);
       disposables.forEach((d) => d.dispose());
       if (sessionId !== null) void api.closeSession(sessionId).catch(() => {});
       term.dispose();
       termRef.current = null;
     };
-    // Runs once per tab; the profile of a tab never changes.
+    // Runs once per pane; launch options never change for a pane.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Refit and focus when the tab becomes visible.
+  // Live settings updates.
   useEffect(() => {
-    if (!props.active) return;
+    const term = termRef.current;
+    if (!term) return;
+    applySettings(term, props.settings, props.theme);
+    const id = requestAnimationFrame(() => fitRef.current && safeFit(fitRef.current));
+    return () => cancelAnimationFrame(id);
+  }, [props.settings, props.theme]);
+
+  // Refit and focus when shown or focused.
+  useEffect(() => {
+    if (!props.visible) return;
     const id = requestAnimationFrame(() => {
       if (fitRef.current) safeFit(fitRef.current);
-      termRef.current?.focus();
+      if (props.focused) termRef.current?.focus();
     });
     return () => cancelAnimationFrame(id);
-  }, [props.active]);
-
-  useEffect(() => {
-    if (termRef.current) termRef.current.options.theme = props.dark ? hikariDark : hikariLight;
-  }, [props.dark]);
+  }, [props.visible, props.focused]);
 
   return (
     <div
-      ref={hostRef}
+      ref={wrapRef}
       className="terminal-pane"
-      style={{
-        visibility: props.active ? "visible" : "hidden",
-        background: (props.dark ? hikariDark : hikariLight).background,
-      }}
-    />
+      style={{ padding: props.settings.padding, background: props.theme.background }}
+    >
+      <div ref={hostRef} className="terminal-host" />
+    </div>
   );
 }
 

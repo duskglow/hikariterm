@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
 use hikari_core::{EventSink, SessionId, SessionInfo, TransportEvent, Utf8Decoder};
-use hikari_pty::{PtyTransport, ShellProfile};
+use hikari_pty::PtyTransport;
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::State;
 
+use crate::settings::find_profile;
 use crate::AppState;
 
 const DEFAULT_SCROLLBACK: usize = 10_000;
@@ -47,33 +48,42 @@ fn channel_sink(channel: Channel<SessionEvent>) -> EventSink {
 }
 
 #[tauri::command]
-pub fn list_shells(state: State<'_, AppState>) -> Vec<ShellProfile> {
-    state.shells.clone()
-}
-
-#[tauri::command]
 pub fn list_sessions(state: State<'_, AppState>) -> Vec<SessionInfo> {
     state.sessions.list()
+}
+
+/// Options for a local shell session; everything but the profile is optional.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSessionRequest {
+    pub profile_id: String,
+    /// Starting directory; overrides the profile's own.
+    pub cwd: Option<String>,
+    pub title: Option<String>,
+    /// Lines of plain-text history kept on the backend.
+    pub scrollback: Option<usize>,
+    pub cols: u16,
+    pub rows: u16,
 }
 
 #[tauri::command]
 pub fn open_local_session(
     state: State<'_, AppState>,
-    profile_id: String,
-    cols: u16,
-    rows: u16,
+    request: LocalSessionRequest,
     on_event: Channel<SessionEvent>,
 ) -> CmdResult<SessionInfo> {
-    let profile = state
-        .shells
-        .iter()
-        .find(|p| p.id == profile_id)
-        .cloned()
-        .ok_or_else(|| format!("unknown shell profile '{profile_id}'"))?;
+    let mut profile = find_profile(&state, &request.profile_id)
+        .ok_or_else(|| format!("unknown shell profile '{}'", request.profile_id))?;
+    if let Some(cwd) = request.cwd.filter(|c| !c.trim().is_empty()) {
+        profile.cwd = Some(cwd);
+    }
+    let title = request.title.unwrap_or_else(|| profile.name.clone());
+    let scrollback = request.scrollback.unwrap_or(DEFAULT_SCROLLBACK);
+    let (cols, rows) = (request.cols, request.rows);
 
     let session = state
         .sessions
-        .open(&profile.name, DEFAULT_SCROLLBACK, channel_sink(on_event), |sink| {
+        .open(title, scrollback, channel_sink(on_event), |sink| {
             Ok(Box::new(PtyTransport::spawn(&profile, cols, rows, sink)?))
         })
         .map_err(err)?;

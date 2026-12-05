@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Button,
   Caption1,
@@ -6,10 +6,16 @@ import {
   makeStyles,
   Menu,
   MenuButton,
+  MenuDivider,
+  MenuGroup,
+  MenuGroupHeader,
   MenuItem,
   MenuList,
   MenuPopover,
   MenuTrigger,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
   Subtitle2,
   Tab,
   TabList,
@@ -18,21 +24,24 @@ import {
   webDarkTheme,
   webLightTheme,
 } from "@fluentui/react-components";
-import { AddRegular, DismissRegular, WindowConsoleRegular } from "@fluentui/react-icons";
-import { api, type SessionInfo, type ShellProfile } from "./api";
-import { TerminalView } from "./TerminalView";
-
-interface TabState {
-  key: string;
-  profile: ShellProfile;
-  /** Title set by the shell through an OSC escape sequence, if any. */
-  oscTitle?: string;
-  session?: SessionInfo;
-  exited: boolean;
-  exitCode?: number | null;
-  cols?: number;
-  rows?: number;
-}
+import {
+  AddRegular,
+  DismissRegular,
+  PanelLeftRegular,
+  SettingsRegular,
+  SplitHorizontalRegular,
+  SplitVerticalRegular,
+  WindowConsoleRegular,
+} from "@fluentui/react-icons";
+import { SettingsProvider, useSettings } from "./config/store";
+import type { Profile, SavedSession } from "./config/types";
+import type { Launch } from "./TerminalView";
+import { leafIds, type SplitDir } from "./panes";
+import { matchShortcut } from "./shortcuts";
+import { autoDirFor, useWorkspace, type TabState } from "./workspace";
+import { PaneArea } from "./components/PaneArea";
+import { SettingsPage } from "./components/SettingsPage";
+import { Sidebar, type OpenWhere } from "./components/Sidebar";
 
 const useStyles = makeStyles({
   root: {
@@ -51,8 +60,10 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground3,
   },
   tabs: { overflowX: "auto", flexShrink: 1, minWidth: 0, scrollbarWidth: "none" },
+  spacer: { flexGrow: 1 },
   tabLabel: { display: "inline-flex", alignItems: "center", gap: "6px" },
   exited: { opacity: 0.55, fontStyle: "italic" },
+  paneCount: { color: tokens.colorNeutralForeground3 },
   close: {
     display: "inline-flex",
     borderRadius: tokens.borderRadiusSmall,
@@ -63,6 +74,9 @@ const useStyles = makeStyles({
       color: tokens.colorNeutralForeground1,
     },
   },
+  middle: { display: "flex", flexGrow: 1, minHeight: 0 },
+  main: { position: "relative", flexGrow: 1, minWidth: 0, display: "flex", flexDirection: "column" },
+  warnings: { padding: "8px", display: "flex", flexDirection: "column", gap: "6px" },
   body: { position: "relative", flexGrow: 1, minHeight: 0 },
   empty: {
     position: "absolute",
@@ -73,7 +87,13 @@ const useStyles = makeStyles({
     justifyContent: "center",
     gap: "12px",
   },
-  emptyButtons: { display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "center" },
+  emptyButtons: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "8px",
+    justifyContent: "center",
+    maxWidth: "640px",
+  },
   status: {
     display: "flex",
     justifyContent: "space-between",
@@ -87,86 +107,139 @@ const useStyles = makeStyles({
   },
 });
 
-const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
-function usePrefersDark() {
-  return useSyncExternalStore(
-    (cb) => {
-      darkQuery.addEventListener("change", cb);
-      return () => darkQuery.removeEventListener("change", cb);
-    },
-    () => darkQuery.matches,
+export function App() {
+  return (
+    <SettingsProvider>
+      <Shell />
+    </SettingsProvider>
   );
 }
 
-export function App() {
+const launchFromProfile = (p: Profile): Launch => ({ profileId: p.id, title: p.name });
+const launchFromSaved = (s: SavedSession): Launch => ({
+  profileId: s.connection.profile,
+  cwd: s.connection.cwd,
+  title: s.name,
+  savedSessionId: s.id,
+});
+
+function Shell() {
   const styles = useStyles();
-  const dark = usePrefersDark();
-  const [shells, setShells] = useState<ShellProfile[]>([]);
-  const [tabs, setTabs] = useState<TabState[]>([]);
-  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const settings = useSettings();
+  const { ready, config, dark, visibleProfiles, defaultProfile, updateConfig, warnings, dismissWarnings } =
+    settings;
+  const ws = useWorkspace();
+  const { tabs, panes, activeTab } = ws.state;
+  const [showSettings, setShowSettings] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
-  const tabsRef = useRef(tabs);
-  tabsRef.current = tabs;
-  const activeRef = useRef(activeKey);
-  activeRef.current = activeKey;
+  const active = tabs.find((t) => t.id === activeTab);
+  const focusedPane = active ? panes[active.focused] : undefined;
+  const sidebar = config.general.show_sidebar;
 
-  const updateTab = useCallback((key: string, patch: Partial<TabState>) => {
-    setTabs((ts) => ts.map((t) => (t.key === key ? { ...t, ...patch } : t)));
-  }, []);
-
-  const openTab = useCallback((profile: ShellProfile) => {
-    // A UUID rather than a counter, so keys stay unique across hot reloads.
-    const key = crypto.randomUUID();
-    setTabs((ts) => [...ts, { key, profile, exited: false }]);
-    setActiveKey(key);
-  }, []);
-
-  const closeTab = useCallback((key: string) => {
-    const ts = tabsRef.current;
-    const idx = ts.findIndex((t) => t.key === key);
-    if (idx < 0) return;
-    const rest = ts.filter((t) => t.key !== key);
-    setTabs(rest);
-    if (activeRef.current === key) {
-      setActiveKey(rest[Math.min(idx, rest.length - 1)]?.key ?? null);
-    }
-  }, []);
-
-  // Load shells and open the default one on startup.
+  // Open the default shell once settings are loaded.
+  const started = useRef(false);
   useEffect(() => {
-    api
-      .listShells()
-      .then((list) => {
-        setShells(list);
-        if (list[0]) openTab(list[0]);
-      })
-      .catch((e) => console.error("listShells failed", e));
-  }, [openTab]);
+    if (!ready || started.current) return;
+    started.current = true;
+    if (config.general.open_on_startup && defaultProfile) ws.openTab(launchFromProfile(defaultProfile));
+  }, [ready, config.general.open_on_startup, defaultProfile, ws]);
+
+  const split = useCallback(
+    (dir: SplitDir | "auto", launch?: Launch) => {
+      const tab = ws.state.tabs.find((t) => t.id === ws.state.activeTab);
+      if (!tab) {
+        if (launch) ws.openTab(launch);
+        return;
+      }
+      const from = ws.state.panes[tab.focused];
+      const body = bodyRef.current;
+      const d = dir === "auto" ? autoDirFor(tab, body?.clientWidth ?? 1, body?.clientHeight ?? 1) : dir;
+      ws.split(tab.id, tab.focused, d, launch ?? from.launch);
+    },
+    [ws],
+  );
+
+  const openSaved = useCallback(
+    (s: SavedSession, where: OpenWhere) => {
+      setShowSettings(false);
+      const launch = launchFromSaved(s);
+      if (where === "tab") ws.openTab(launch);
+      else split(where === "right" ? "row" : "column", launch);
+    },
+    [ws, split],
+  );
+
+  const toggleSidebar = useCallback(
+    () => updateConfig((c) => ({ ...c, general: { ...c.general, show_sidebar: !c.general.show_sidebar } })),
+    [updateConfig],
+  );
 
   // App-wide keyboard shortcuts.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const ts = tabsRef.current;
-      const cur = ts.findIndex((t) => t.key === activeRef.current);
-      if (e.ctrlKey && e.key === "Tab" && ts.length > 0) {
-        const next = (cur + (e.shiftKey ? -1 : 1) + ts.length) % ts.length;
-        setActiveKey(ts[next].key);
-      } else if (e.ctrlKey && e.shiftKey && e.key.toUpperCase() === "T") {
-        const p = ts[cur]?.profile ?? shells[0];
-        if (p) openTab(p);
-      } else if (e.ctrlKey && e.shiftKey && e.key.toUpperCase() === "W") {
-        if (activeRef.current) closeTab(activeRef.current);
-      } else {
-        return;
-      }
+      const action = matchShortcut(e);
+      if (!action) return;
       e.preventDefault();
       e.stopPropagation();
+      const tab = ws.state.tabs.find((t) => t.id === ws.state.activeTab);
+      switch (action) {
+        case "new-tab": {
+          const launch = tab ? ws.state.panes[tab.focused]?.launch : undefined;
+          if (launch) ws.openTab(launch);
+          else if (defaultProfile) ws.openTab(launchFromProfile(defaultProfile));
+          setShowSettings(false);
+          break;
+        }
+        case "close-pane":
+          if (showSettings) setShowSettings(false);
+          else if (tab) ws.closePane(tab.focused);
+          break;
+        case "next-tab":
+          ws.cycleTab(1);
+          break;
+        case "prev-tab":
+          ws.cycleTab(-1);
+          break;
+        case "split-auto":
+          split("auto");
+          break;
+        case "split-right":
+          split("row");
+          break;
+        case "split-down":
+          split("column");
+          break;
+        case "focus-left":
+          ws.moveFocus("left");
+          break;
+        case "focus-right":
+          ws.moveFocus("right");
+          break;
+        case "focus-up":
+          ws.moveFocus("up");
+          break;
+        case "focus-down":
+          ws.moveFocus("down");
+          break;
+        case "toggle-sidebar":
+          toggleSidebar();
+          break;
+        case "open-settings":
+          setShowSettings((v) => !v);
+          break;
+      }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [shells, openTab, closeTab]);
+  }, [ws, split, defaultProfile, showSettings, toggleSidebar]);
 
-  const active = useMemo(() => tabs.find((t) => t.key === activeKey), [tabs, activeKey]);
+  const tabTitle = (t: TabState) => {
+    const p = panes[t.focused];
+    return p?.launch.title ?? "Terminal";
+  };
+
+  const savedSessions = settings.tree.sessions;
 
   return (
     // Layout lives on an inner div: Fluent copies the provider's className onto
@@ -174,36 +247,85 @@ export function App() {
     <FluentProvider theme={dark ? webDarkTheme : webLightTheme} style={{ height: "100%" }}>
       <div className={styles.root}>
         <div className={styles.header}>
+          <Tooltip
+            content={sidebar ? "Hide sessions (Ctrl+Shift+B)" : "Show sessions (Ctrl+Shift+B)"}
+            relationship="label"
+          >
+            <Button appearance="subtle" size="small" icon={<PanelLeftRegular />} onClick={toggleSidebar} />
+          </Tooltip>
           <TabList
             className={styles.tabs}
             size="small"
-            selectedValue={activeKey}
-            onTabSelect={(_, d) => setActiveKey(d.value as string)}
+            selectedValue={showSettings ? null : activeTab}
+            onTabSelect={(_, d) => {
+              setShowSettings(false);
+              ws.selectTab(d.value as string);
+            }}
           >
-            {tabs.map((t) => (
-              <Tooltip key={t.key} content={t.oscTitle ?? t.profile.command} relationship="description">
-                <Tab
-                  value={t.key}
-                  icon={<WindowConsoleRegular />}
-                  onAuxClick={(e) => e.button === 1 && closeTab(t.key)}
-                >
-                  <span className={`${styles.tabLabel} ${t.exited ? styles.exited : ""}`}>
-                    {t.profile.name}
-                    <span
-                      role="button"
-                      aria-label={`Close ${t.profile.name}`}
-                      className={styles.close}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        closeTab(t.key);
-                      }}
+            {tabs.map((t) => {
+              const count = leafIds(t.root).length;
+              const exited = leafIds(t.root).every((id) => panes[id]?.exited);
+              const title = tabTitle(t);
+              return (
+                <Menu key={t.id} openOnContext positioning="below-start">
+                  <MenuTrigger disableButtonEnhancement>
+                    <Tab
+                      value={t.id}
+                      icon={<WindowConsoleRegular />}
+                      title={panes[t.focused]?.oscTitle ?? title}
+                      onAuxClick={(e) => e.button === 1 && ws.closeTab(t.id)}
                     >
-                      <DismissRegular fontSize={12} />
-                    </span>
-                  </span>
-                </Tab>
-              </Tooltip>
-            ))}
+                      <span className={`${styles.tabLabel} ${exited ? styles.exited : ""}`}>
+                        {title}
+                        {count > 1 && <span className={styles.paneCount}>({count})</span>}
+                        <span
+                          role="button"
+                          aria-label={`Close ${title}`}
+                          className={styles.close}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            ws.closeTab(t.id);
+                          }}
+                        >
+                          <DismissRegular fontSize={12} />
+                        </span>
+                      </span>
+                    </Tab>
+                  </MenuTrigger>
+                  <MenuPopover>
+                    <MenuList>
+                      <MenuItem
+                        icon={<SplitVerticalRegular />}
+                        secondaryContent="Alt+Shift+="
+                        onClick={() => {
+                          ws.selectTab(t.id);
+                          ws.split(t.id, t.focused, "row", panes[t.focused].launch);
+                        }}
+                      >
+                        Split right
+                      </MenuItem>
+                      <MenuItem
+                        icon={<SplitHorizontalRegular />}
+                        secondaryContent="Alt+Shift+-"
+                        onClick={() => {
+                          ws.selectTab(t.id);
+                          ws.split(t.id, t.focused, "column", panes[t.focused].launch);
+                        }}
+                      >
+                        Split down
+                      </MenuItem>
+                      <MenuDivider />
+                      <MenuItem disabled={tabs.length < 2} onClick={() => ws.closeOtherTabs(t.id)}>
+                        Close other tabs
+                      </MenuItem>
+                      <MenuItem secondaryContent="Ctrl+Shift+W" onClick={() => ws.closeTab(t.id)}>
+                        Close tab
+                      </MenuItem>
+                    </MenuList>
+                  </MenuPopover>
+                </Menu>
+              );
+            })}
           </TabList>
 
           <Menu positioning="below-start">
@@ -214,52 +336,122 @@ export function App() {
             </MenuTrigger>
             <MenuPopover>
               <MenuList>
-                {shells.map((s) => (
-                  <MenuItem key={s.id} icon={<WindowConsoleRegular />} onClick={() => openTab(s)}>
-                    {s.name}
-                  </MenuItem>
-                ))}
+                <MenuGroup>
+                  <MenuGroupHeader>Shells</MenuGroupHeader>
+                  {visibleProfiles.map((p) => (
+                    <MenuItem
+                      key={p.id}
+                      icon={<WindowConsoleRegular />}
+                      onClick={() => {
+                        setShowSettings(false);
+                        ws.openTab(launchFromProfile(p));
+                      }}
+                    >
+                      {p.name}
+                    </MenuItem>
+                  ))}
+                </MenuGroup>
+                {savedSessions.length > 0 && (
+                  <>
+                    <MenuDivider />
+                    <MenuGroup>
+                      <MenuGroupHeader>Saved sessions</MenuGroupHeader>
+                      {[...savedSessions]
+                        .sort((a, b) => a.name.localeCompare(b.name))
+                        .slice(0, 15)
+                        .map((s) => (
+                          <MenuItem
+                            key={s.id}
+                            icon={<WindowConsoleRegular />}
+                            onClick={() => openSaved(s, "tab")}
+                          >
+                            {s.name}
+                          </MenuItem>
+                        ))}
+                    </MenuGroup>
+                  </>
+                )}
               </MenuList>
             </MenuPopover>
           </Menu>
+
+          <div className={styles.spacer} />
+          <Tooltip content="Settings (Ctrl+,)" relationship="label">
+            <Button
+              appearance={showSettings ? "secondary" : "subtle"}
+              size="small"
+              icon={<SettingsRegular />}
+              onClick={() => setShowSettings((v) => !v)}
+            />
+          </Tooltip>
         </div>
 
-        <div className={styles.body}>
-          {tabs.map((t) => (
-            <TerminalView
-              key={t.key}
-              profile={t.profile}
-              active={t.key === activeKey}
-              dark={dark}
-              onOpened={(session) => updateTab(t.key, { session })}
-              onExit={(exitCode) => updateTab(t.key, { exited: true, exitCode })}
-              onTitle={(oscTitle) => updateTab(t.key, { oscTitle })}
-              onSize={(cols, rows) => updateTab(t.key, { cols, rows })}
+        <div className={styles.middle}>
+          {sidebar && (
+            <Sidebar
+              width={config.general.sidebar_width}
+              onResize={(w) => updateConfig((c) => ({ ...c, general: { ...c.general, sidebar_width: w } }))}
+              onOpen={openSaved}
             />
-          ))}
-          {tabs.length === 0 && (
-            <div className={styles.empty}>
-              <Subtitle2>No open sessions</Subtitle2>
-              <div className={styles.emptyButtons}>
-                {shells.map((s) => (
-                  <Button key={s.id} icon={<WindowConsoleRegular />} onClick={() => openTab(s)}>
-                    {s.name}
-                  </Button>
+          )}
+          <div className={styles.main}>
+            {warnings.length > 0 && (
+              <div className={styles.warnings}>
+                {warnings.map((w) => (
+                  <MessageBar key={w} intent="warning">
+                    <MessageBarBody>{w}</MessageBarBody>
+                    <MessageBarActions
+                      containerAction={
+                        <Button
+                          appearance="transparent"
+                          icon={<DismissRegular />}
+                          aria-label="Dismiss"
+                          onClick={dismissWarnings}
+                        />
+                      }
+                    />
+                  </MessageBar>
                 ))}
               </div>
+            )}
+            <div ref={bodyRef} className={styles.body}>
+              <PaneArea ws={ws} visible={!showSettings} />
+              {tabs.length === 0 && !showSettings && ready && (
+                <div className={styles.empty}>
+                  <Subtitle2>No open sessions</Subtitle2>
+                  <div className={styles.emptyButtons}>
+                    {visibleProfiles.map((p) => (
+                      <Button
+                        key={p.id}
+                        icon={<WindowConsoleRegular />}
+                        onClick={() => ws.openTab(launchFromProfile(p))}
+                      >
+                        {p.name}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {showSettings && <SettingsPage onClose={() => setShowSettings(false)} />}
             </div>
-          )}
+          </div>
         </div>
 
         <div className={styles.status}>
           <Caption1>
-            {active
-              ? `${active.profile.name} · ${active.session?.kind ?? "starting"}${
-                  active.exited ? ` · exited${active.exitCode != null ? ` (${active.exitCode})` : ""}` : ""
-                }`
-              : "HikariTerm"}
+            {showSettings
+              ? "Settings"
+              : focusedPane
+                ? `${focusedPane.launch.title} · ${focusedPane.session?.kind ?? "starting"}${
+                    focusedPane.exited
+                      ? ` · exited${focusedPane.exitCode != null ? ` (${focusedPane.exitCode})` : ""}`
+                      : ""
+                  }`
+                : "HikariTerm"}
           </Caption1>
-          <Caption1>{active?.cols ? `${active.cols} × ${active.rows}` : ""}</Caption1>
+          <Caption1>
+            {!showSettings && focusedPane?.cols ? `${focusedPane.cols} × ${focusedPane.rows}` : ""}
+          </Caption1>
         </div>
       </div>
     </FluentProvider>

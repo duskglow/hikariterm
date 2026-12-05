@@ -1,15 +1,6 @@
-// Typed wrappers around the Tauri commands in src-tauri/src/commands.rs.
+// Typed wrappers around the Tauri commands in src-tauri/src.
 import { Channel, invoke } from "@tauri-apps/api/core";
-
-export interface ShellProfile {
-  id: string;
-  name: string;
-  command: string;
-  args: string[];
-  cwd?: string | null;
-  env: [string, string][];
-  icon?: string | null;
-}
+import type { Config, SessionTree, SettingsSnapshot } from "./config/types";
 
 export interface Capabilities {
   resize: boolean;
@@ -28,15 +19,26 @@ export interface SessionInfo {
 export type SessionEvent =
   { type: "data"; data: string } | { type: "exit"; code: number | null } | { type: "error"; message: string };
 
-export const api = {
-  listShells: () => invoke<ShellProfile[]>("list_shells"),
+export interface LocalSessionRequest {
+  profileId: string;
+  cwd?: string;
+  title?: string;
+  scrollback?: number;
+  cols: number;
+  rows: number;
+}
 
-  openLocalSession: (profileId: string, cols: number, rows: number, onEvent: (e: SessionEvent) => void) => {
+export const api = {
+  getSettings: () => invoke<SettingsSnapshot>("get_settings"),
+  saveConfig: (config: Config) => invoke<void>("save_config", { config }),
+  saveSessionTree: (tree: SessionTree) => invoke<void>("save_session_tree", { tree }),
+  listMonospaceFonts: () => invoke<string[]>("list_monospace_fonts"),
+
+  openLocalSession: (request: LocalSessionRequest, onEvent: (e: SessionEvent) => void) => {
     const channel = new Channel<SessionEvent>();
     channel.onmessage = onEvent;
-    return invoke<SessionInfo>("open_local_session", { profileId, cols, rows, onEvent: channel });
+    return invoke<SessionInfo>("open_local_session", { request, onEvent: channel });
   },
-
   writeSession: (id: number, data: string) => invoke<void>("write_session", { id, data }),
   resizeSession: (id: number, cols: number, rows: number) =>
     invoke<void>("resize_session", { id, cols, rows }),

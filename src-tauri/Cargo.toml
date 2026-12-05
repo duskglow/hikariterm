@@ -12,6 +12,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
 anyhow = "1.0.105"
+fontdb = "0.24.0"
+hikari-config = { version = "0.1.0", path = "../crates/hikari-config" }
 hikari-core = { version = "0.1.0", path = "../crates/hikari-core" }
 hikari-pty = { version = "0.1.0", path = "../crates/hikari-pty" }
 parking_lot = "0.13.0"

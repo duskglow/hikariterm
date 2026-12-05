@@ -1,0 +1,211 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use thiserror::Error;
+
+use crate::{Config, SessionTree};
+
+const CONFIG_FILE: &str = "config.toml";
+const SESSIONS_FILE: &str = "sessions.toml";
+
+#[derive(Debug, Error)]
+pub enum StoreError {
+    #[error("no config directory available on this system")]
+    NoConfigDir,
+    #[error("{path}: {source}")]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("could not serialize settings: {0}")]
+    Serialize(#[from] toml::ser::Error),
+}
+
+/// Problems found while loading. Loading never fails outright: a file that
+/// cannot be parsed is renamed to a `.bak` file and defaults are used, so a
+/// bad hand edit cannot stop the app from starting.
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct LoadReport {
+    pub warnings: Vec<String>,
+}
+
+pub struct ConfigStore {
+    dir: PathBuf,
+}
+
+impl ConfigStore {
+    /// Store in the platform config directory.
+    pub fn platform() -> Result<Self, StoreError> {
+        let dir = dirs::config_dir().ok_or(StoreError::NoConfigDir)?.join("hikariterm");
+        Ok(Self::at(dir))
+    }
+
+    pub fn at(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn load_config(&self, report: &mut LoadReport) -> Config {
+        self.load(CONFIG_FILE, report)
+    }
+
+    pub fn load_sessions(&self, report: &mut LoadReport) -> SessionTree {
+        self.load(SESSIONS_FILE, report)
+    }
+
+    pub fn save_config(&self, config: &Config) -> Result<(), StoreError> {
+        self.save(CONFIG_FILE, config)
+    }
+
+    pub fn save_sessions(&self, tree: &SessionTree) -> Result<(), StoreError> {
+        self.save(SESSIONS_FILE, tree)
+    }
+
+    fn load<T: DeserializeOwned + Default>(&self, name: &str, report: &mut LoadReport) -> T {
+        let path = self.dir.join(name);
+        let text = match fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return T::default(),
+            Err(e) => {
+                report.warnings.push(format!("Could not read {}: {e}", path.display()));
+                return T::default();
+            }
+        };
+        match toml::from_str(&text) {
+            Ok(v) => v,
+            Err(e) => {
+                let backup = self.dir.join(format!("{name}.bak-{}", unix_time()));
+                let moved = fs::rename(&path, &backup).is_ok();
+                report.warnings.push(format!(
+                    "{} has an error and was not loaded{}: {}",
+                    path.display(),
+                    if moved {
+                        format!(" (saved as {})", backup.display())
+                    } else {
+                        String::new()
+                    },
+                    e.message()
+                ));
+                T::default()
+            }
+        }
+    }
+
+    /// Writes to a temporary file and renames it over the target, so a crash
+    /// mid-write never leaves a truncated config.
+    fn save<T: Serialize>(&self, name: &str, value: &T) -> Result<(), StoreError> {
+        let io = |path: &Path| {
+            let path = path.to_path_buf();
+            move |source| StoreError::Io { path, source }
+        };
+        fs::create_dir_all(&self.dir).map_err(io(&self.dir))?;
+        let text = toml::to_string_pretty(value)?;
+        let path = self.dir.join(name);
+        let tmp = self.dir.join(format!("{name}.tmp"));
+        fs::write(&tmp, text).map_err(io(&tmp))?;
+        fs::rename(&tmp, &path).map_err(io(&path))?;
+        Ok(())
+    }
+}
+
+fn unix_time() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Connection, Folder, SavedSession, TerminalSettings};
+
+    #[test]
+    fn missing_files_give_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::at(dir.path());
+        let mut report = LoadReport::default();
+        assert_eq!(store.load_config(&mut report), Config::default());
+        assert_eq!(store.load_sessions(&mut report), SessionTree::default());
+        assert!(report.warnings.is_empty());
+    }
+
+    #[test]
+    fn round_trip_keeps_only_overrides() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::at(dir.path());
+
+        let mut config = Config::default();
+        config.terminal.font_size = Some(15.0);
+        config.terminal.color_scheme = Some("Dracula".into());
+        store.save_config(&config).unwrap();
+
+        let text = fs::read_to_string(dir.path().join("config.toml")).unwrap();
+        assert!(text.contains("font_size = 15.0"));
+        assert!(!text.contains("cursor_style"), "unset fields must not be written:\n{text}");
+
+        let tree = SessionTree {
+            folders: vec![Folder {
+                id: "f1".into(),
+                name: "Servers".into(),
+                parent: None,
+                terminal: TerminalSettings {
+                    scrollback: Some(50_000),
+                    ..Default::default()
+                },
+            }],
+            sessions: vec![SavedSession {
+                id: "s1".into(),
+                name: "Build shell".into(),
+                folder: Some("f1".into()),
+                connection: Connection::Local {
+                    profile: "pwsh".into(),
+                    cwd: Some(r"C:\src".into()),
+                },
+                terminal: TerminalSettings::default(),
+            }],
+        };
+        store.save_sessions(&tree).unwrap();
+
+        let mut report = LoadReport::default();
+        assert_eq!(store.load_config(&mut report), config);
+        assert_eq!(store.load_sessions(&mut report), tree);
+        assert!(report.warnings.is_empty());
+    }
+
+    #[test]
+    fn broken_file_is_backed_up_and_defaults_used() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("config.toml"), "[general\ntheme = ").unwrap();
+        let store = ConfigStore::at(dir.path());
+        let mut report = LoadReport::default();
+        assert_eq!(store.load_config(&mut report), Config::default());
+        assert_eq!(report.warnings.len(), 1);
+        assert!(!dir.path().join("config.toml").exists());
+        let backups = fs::read_dir(dir.path())
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("config.toml.bak-"))
+            .count();
+        assert_eq!(backups, 1);
+    }
+
+    #[test]
+    fn unknown_fields_are_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("config.toml"),
+            "[general]\ntheme = \"dark\"\nfuture_option = 1\n",
+        )
+        .unwrap();
+        let store = ConfigStore::at(dir.path());
+        let mut report = LoadReport::default();
+        assert_eq!(store.load_config(&mut report).general.theme, "dark");
+        assert!(report.warnings.is_empty());
+    }
+}
