@@ -16,6 +16,40 @@ pub struct Config {
     /// SSH keys known to the key manager.
     pub keys: Vec<SshKey>,
     pub ai: AiSettings,
+    pub mcp: McpSettings,
+}
+
+/// The MCP server that lets Claude and other MCP clients look at sessions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpSettings {
+    /// Listen on the local endpoint (named pipe / Unix socket) for the bridge.
+    pub enabled: bool,
+    /// Let clients type into sessions (each input is still confirmed).
+    pub allow_write: bool,
+    /// Mask likely secrets in text returned to clients.
+    pub redact: bool,
+    /// How long "Allow for a while" lasts for reading.
+    pub read_minutes: u32,
+    /// How long "Allow for a while" lasts for typing.
+    pub write_minutes: u32,
+    /// Also serve streamable HTTP on 127.0.0.1 (token required).
+    pub http_enabled: bool,
+    pub http_port: u16,
+}
+
+impl Default for McpSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            allow_write: false,
+            redact: true,
+            read_minutes: 15,
+            write_minutes: 10,
+            http_enabled: false,
+            http_port: 47821,
+        }
+    }
 }
 
 /// The AI assistant. API keys are kept in the OS credential store.

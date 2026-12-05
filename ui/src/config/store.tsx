@@ -34,6 +34,15 @@ export const DEFAULT_CONFIG: Config = {
     include_hostname: false,
     presets: [],
   },
+  mcp: {
+    enabled: true,
+    allow_write: false,
+    redact: true,
+    read_minutes: 15,
+    write_minutes: 10,
+    http_enabled: false,
+    http_port: 47821,
+  },
 };
 
 interface SettingsState {
@@ -137,6 +146,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
             ...snap.config,
             general: { ...DEFAULT_CONFIG.general, ...snap.config.general },
             ai: { ...DEFAULT_CONFIG.ai, ...snap.config.ai },
+            mcp: { ...DEFAULT_CONFIG.mcp, ...snap.config.mcp },
           },
           tree: snap.tree,
           detectedShells: snap.detectedShells,

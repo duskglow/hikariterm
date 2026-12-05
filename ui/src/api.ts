@@ -125,6 +125,7 @@ export const api = {
   resizeSession: (id: number, cols: number, rows: number) =>
     invoke<void>("resize_session", { id, cols, rows }),
   closeSession: (id: number) => invoke<void>("close_session", { id }),
+  listSessions: () => invoke<SessionInfo[]>("list_sessions"),
   sessionTail: (id: number, lines: number) => invoke<string[]>("session_tail", { id, lines }),
 
   // Connection prompts (host keys, passwords, keyboard-interactive).
@@ -190,4 +191,53 @@ export const api = {
   aiKeySaved: (providerId: string) => invoke<boolean>("ai_key_saved", { providerId }),
   aiSaveKey: (providerId: string, key: string) => invoke<void>("ai_save_key", { providerId, key }),
   aiForgetKey: (providerId: string) => invoke<void>("ai_forget_key", { providerId }),
+
+  mcpStatus: () => invoke<McpStatus>("mcp_status"),
+  /** Restarts the MCP server to match saved settings. */
+  mcpApply: () => invoke<void>("mcp_apply"),
+  mcpHttpToken: () => invoke<string>("mcp_http_token"),
+  mcpRegenerateToken: () => invoke<string>("mcp_regenerate_token"),
+  /** Withdraws grants for one session, or all grants and connections. */
+  mcpRevoke: (sessionId?: number) => invoke<void>("mcp_revoke", { sessionId: sessionId ?? null }),
+  mcpAudit: (limit: number) => invoke<McpAuditEntry[]>("mcp_audit", { limit }),
 };
+
+// ------------------------------------------------------------------- MCP
+// Mirrors src-tauri/src/mcp.rs.
+
+export interface McpClient {
+  connection: number;
+  name: string;
+  version: string;
+  transport: "local" | "http";
+}
+
+export interface McpSnapshot {
+  connections: McpClient[];
+  /** [session id, seconds left] for sessions with an active grant. */
+  reading: [number, number][];
+  writing: [number, number][];
+}
+
+export interface McpStatus {
+  enabled: boolean;
+  endpoint: string;
+  localError: string | null;
+  httpEnabled: boolean;
+  httpUrl: string | null;
+  httpError: string | null;
+  bridgePath: string;
+  bridgeFound: boolean;
+  snapshot: McpSnapshot;
+  auditFile: string;
+}
+
+export interface McpAuditEntry {
+  time: number;
+  client: string;
+  connection: number;
+  action: string;
+  session: string | null;
+  outcome: string;
+  detail: string | null;
+}

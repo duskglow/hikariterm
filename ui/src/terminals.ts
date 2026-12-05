@@ -15,6 +15,8 @@ export interface TerminalHandle {
    * is exact even for shells that redraw with cursor movement (ConPTY).
    */
   recentLines(n: number): string[];
+  /** Backend session id, once the session has started. */
+  sessionId(): number | null;
 }
 
 export const terminals = new Map<string, TerminalHandle>();

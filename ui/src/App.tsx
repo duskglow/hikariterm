@@ -53,6 +53,7 @@ import { AssistantPanel } from "./components/AssistantPanel";
 import { AssistantProvider, tidyOutput, useAssistant } from "./ai/assistant";
 import { terminals } from "./terminals";
 import { PromptHost } from "./components/PromptHost";
+import { McpHost, McpProvider, McpStatusButton } from "./mcp";
 import { SettingsPage, type Section as SettingsSection } from "./components/SettingsPage";
 import { Sidebar, type OpenWhere } from "./components/Sidebar";
 
@@ -173,10 +174,13 @@ function Shell() {
     <FluentProvider theme={dark ? webDarkTheme : webLightTheme} style={{ height: "100%" }}>
       <TransfersProvider>
         <AssistantProvider>
-          <Main />
+          <McpProvider>
+            <Main />
+          </McpProvider>
         </AssistantProvider>
       </TransfersProvider>
       <PromptHost />
+      <McpHost />
     </FluentProvider>
   );
 }
@@ -714,6 +718,12 @@ function Main() {
             <Caption1>
               {!showSettings && focusedPane?.cols ? `${focusedPane.cols} × ${focusedPane.rows}` : ""}
             </Caption1>
+            <McpStatusButton
+              onOpenSettings={() => {
+                setSettingsSection("mcp");
+                setShowSettings(true);
+              }}
+            />
             <TransfersButton />
           </div>
         </div>

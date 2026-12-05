@@ -1,6 +1,7 @@
 import { createContext, memo, useContext, useMemo, useRef, useState } from "react";
 import { Button, makeStyles, tokens } from "@fluentui/react-components";
 import { SparkleRegular } from "@fluentui/react-icons";
+import { McpPaneBadges } from "../mcp";
 import type { ITheme } from "@xterm/xterm";
 import type { ResolvedTerminal } from "../config/types";
 import { TerminalView } from "../TerminalView";
@@ -206,6 +207,7 @@ const PaneHost = memo(function PaneHost({ pane, visible, focused, actions: ws }:
           Ask AI
         </Button>
       )}
+      <McpPaneBadges sessionId={pane.session?.id} />
       <PaneTerminal
         pane={pane}
         settings={settings}

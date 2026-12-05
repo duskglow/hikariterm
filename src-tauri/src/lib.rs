@@ -1,6 +1,7 @@
 mod ai;
 mod commands;
 mod settings;
+mod mcp;
 mod sftp;
 mod ssh;
 
@@ -33,6 +34,7 @@ pub struct AppState {
     pub sftp: Mutex<HashMap<SessionId, Arc<hikari_ssh::sftp::Sftp>>>,
     pub transfers: sftp::Transfers,
     pub ai: ai::AiRequests,
+    pub mcp: mcp::McpState,
 }
 
 impl AppState {
@@ -66,6 +68,7 @@ impl AppState {
             sftp: Mutex::default(),
             transfers: sftp::Transfers::default(),
             ai: ai::AiRequests::default(),
+            mcp: mcp::McpState::default(),
         }
     }
 }
@@ -76,6 +79,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::load())
+        .setup(|app| {
+            mcp::apply(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::list_sessions,
             commands::open_local_session,
@@ -119,6 +126,12 @@ pub fn run() {
             ai::ai_save_key,
             ai::ai_forget_key,
             ai::ai_redact_preview,
+            mcp::mcp_status,
+            mcp::mcp_apply,
+            mcp::mcp_http_token,
+            mcp::mcp_regenerate_token,
+            mcp::mcp_revoke,
+            mcp::mcp_audit,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build HikariTerm");
@@ -126,7 +139,9 @@ pub fn run() {
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
             // Make sure no shell processes outlive the window.
-            handle.state::<AppState>().sessions.close_all();
+            let state = handle.state::<AppState>();
+            mcp::shutdown(&state);
+            state.sessions.close_all();
         }
     });
 }

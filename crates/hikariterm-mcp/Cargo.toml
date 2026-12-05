@@ -1,0 +1,9 @@
+[package]
+name = "hikariterm-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+tokio = { version = "1.54.1", features = ["rt", "macros", "io-std", "io-util", "net", "time"] }

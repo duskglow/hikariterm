@@ -78,6 +78,18 @@ export interface Config {
   color_schemes: ColorScheme[];
   keys: SshKey[];
   ai: AiSettings;
+  mcp: McpSettings;
+}
+
+/** The MCP server for Claude and other MCP clients (src-tauri/src/mcp.rs). */
+export interface McpSettings {
+  enabled: boolean;
+  allow_write: boolean;
+  redact: boolean;
+  read_minutes: number;
+  write_minutes: number;
+  http_enabled: boolean;
+  http_port: number;
 }
 
 export type AiProviderKind = "anthropic" | "openai" | "ollama";

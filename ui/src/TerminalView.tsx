@@ -140,6 +140,8 @@ export function TerminalView(props: TerminalViewProps) {
         }
         return lines.slice(-n);
       },
+      // Declared below; only read after the session has opened.
+      sessionId: () => sessionId,
     };
     terminals.set(paneId, handle);
     fitRef.current = fit;

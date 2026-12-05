@@ -8,7 +8,7 @@ Built with Tauri 2 (Rust backend), React + Fluent UI, and xterm.js.
 
 ## Status
 
-Milestones 1 to 5 are in place:
+Milestones 1 to 6 are in place:
 
 - Tabbed local shells through ConPTY. PowerShell 7, Windows PowerShell, cmd,
   Git Bash and WSL distros are detected automatically, and custom shell
@@ -73,8 +73,40 @@ Milestones 1 to 5 are in place:
   - Commands in answers have Copy and Insert. Insert pastes into the terminal
     the question came from and never presses Enter; several lines in a shell
     without bracketed paste ask first.
+- **MCP server** (Settings › Claude & MCP) lets Claude Code, Claude Desktop
+  or any MCP client look at sessions to help debug:
+  - Tools: `list_sessions`, `read_session`, `search_session`,
+    `wait_for_output` and `send_input`.
+  - A new client must be allowed before it sees anything. Each session it
+    wants to read asks "*client* would like to read *session*" with Allow
+    once, Allow for N minutes, or Deny.
+  - Typing is off by default. Turning it on shows a warning; each input then
+    shows the exact text (and whether Enter is pressed) for approval, unless
+    you allow typing for a few minutes.
+  - Panes a client can read get a blue outline and badge; panes it can type
+    into get a red one. Badges have a revoke button, and the status bar has
+    "Revoke all access".
+  - Likely secrets are masked in what clients receive (on by default).
+  - Every request and decision is appended to `mcp-audit.jsonl` in the
+    settings folder and listed in Settings. No tool can change settings or
+    the log.
+  - Transports: a local endpoint only your account can open (named pipe
+    `\\.\pipe\hikariterm-mcp-<user>` on Windows, a 0600 Unix socket on
+    Linux), reached through the `hikariterm-mcp` stdio bridge; and optional
+    streamable HTTP on 127.0.0.1 with a bearer token and a localhost-only
+    Host/Origin check (off by default).
 
-MCP follows; see the milestones below.
+### Connecting Claude Code
+
+Build the bridge (`cargo build -p hikariterm-mcp`; installers will ship it
+next to the app), then:
+
+```bash
+claude mcp add hikariterm -- "C:\path\to\hikariterm-mcp.exe"
+```
+
+Settings › Claude & MCP shows the exact command with the right path, the
+Claude Desktop config snippet, and the HTTP command with its token.
 
 ### Checking an AI provider from the command line
 
@@ -147,6 +179,7 @@ Settings are saved automatically to `%APPDATA%\hikariterm` on Windows and
   overrides.
 - `known_hosts`: host keys you trusted in HikariTerm (OpenSSH format).
 - `keys/`: private keys HikariTerm generated or copied in.
+- `mcp-audit.jsonl`: every MCP request and your decision, one JSON object per line.
 
 Only overridden values are written. A file that fails to parse is renamed to
 `*.bak-<time>` and defaults are used, so a bad hand edit never stops the app
@@ -162,6 +195,8 @@ go to the OS credential store, and only when you ask.
 | `crates/hikari-config` | Settings model and TOML storage |
 | `crates/hikari-ssh` | SSH connect and sign-in, host keys, key manager, keyring secrets, SSH terminal transport, SFTP |
 | `crates/hikari-llm` | AI providers (Claude over raw HTTP, OpenAI-compatible, Ollama), streaming, secret masking |
+| `crates/hikari-mcp` | MCP server (tools, local pipe/socket endpoint, token-protected HTTP) over a `Backend` trait |
+| `crates/hikariterm-mcp` | Stdio bridge MCP clients launch to reach the running app |
 | `src-tauri` | Tauri app: commands and event channels to the UI |
 | `ui/src/config` | Settings types, layered resolution, color schemes, settings store |
 | `ui/src/panes.ts`, `ui/src/workspace.ts` | Split-pane layout tree and tab/pane state |
@@ -192,6 +227,6 @@ go to the OS credential store, and only when you ask.
 3. SSH: all auth methods, known_hosts, key manager, OS keyring ✅ (port forwarding moves to a later milestone)
 4. SFTP upload and download, drag and drop, transfers panel ✅
 5. AI assistant: Anthropic, OpenAI-compatible and Ollama providers ✅
-6. MCP server with permission prompts, audit log, stdio bridge and HTTP mode
+6. MCP server with permission prompts, audit log, stdio bridge and HTTP mode ✅
 7. Packaging: installers, updater, CI for Windows and Linux
 8. Serial and X11 forwarding

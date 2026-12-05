@@ -38,9 +38,10 @@ import { SchemeSwatch } from "./SchemeSwatch";
 import { TerminalSettingsForm, TextInput } from "./TerminalSettingsForm";
 import { KeysSection, KnownHostsSection } from "./SshSettings";
 import { AiSettingsSection } from "./AiSettings";
+import { McpSettingsSection } from "./McpSettings";
 
 export type Section =
-  "general" | "terminal" | "profiles" | "schemes" | "keys" | "known-hosts" | "ai" | "keyboard";
+  "general" | "terminal" | "profiles" | "schemes" | "keys" | "known-hosts" | "ai" | "mcp" | "keyboard";
 
 const useStyles = makeStyles({
   root: {
@@ -99,6 +100,7 @@ export function SettingsPage({ onClose, initialSection }: { onClose: () => void;
           <Tab value="keys">SSH keys</Tab>
           <Tab value="known-hosts">Known hosts</Tab>
           <Tab value="ai">AI assistant</Tab>
+          <Tab value="mcp">Claude &amp; MCP</Tab>
           <Tab value="keyboard">Keyboard</Tab>
         </TabList>
       </div>
@@ -118,6 +120,7 @@ export function SettingsPage({ onClose, initialSection }: { onClose: () => void;
         {section === "keys" && <KeysSection />}
         {section === "known-hosts" && <KnownHostsSection />}
         {section === "ai" && <AiSettingsSection />}
+        {section === "mcp" && <McpSettingsSection />}
         {section === "keyboard" && <KeyboardSection />}
       </div>
     </div>

@@ -46,12 +46,6 @@ enum PromptRequest {
     Keyboard(KeyboardPrompt),
 }
 
-#[derive(Clone, Serialize)]
-struct PromptEvent {
-    id: u64,
-    request: PromptRequest,
-}
-
 /// Matches answers from the UI to waiting connections.
 #[derive(Default)]
 pub struct PromptBroker {
@@ -61,14 +55,32 @@ pub struct PromptBroker {
 
 impl PromptBroker {
     async fn ask(&self, app: &AppHandle, request: PromptRequest) -> Option<serde_json::Value> {
+        self.ask_ui(app, "ssh-prompt", request, PROMPT_TIMEOUT).await
+    }
+
+    /// Sends `{ id, request }` to the UI as `event` and waits for the UI to
+    /// call `answer_prompt` with that id. `None` on timeout, a closed
+    /// window, or a null answer (cancel).
+    pub async fn ask_ui<T: Serialize + Clone>(
+        &self,
+        app: &AppHandle,
+        event: &str,
+        request: T,
+        timeout: Duration,
+    ) -> Option<serde_json::Value> {
+        #[derive(Clone, Serialize)]
+        struct Envelope<T> {
+            id: u64,
+            request: T,
+        }
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = oneshot::channel();
         self.waiting.lock().insert(id, tx);
-        if app.emit("ssh-prompt", PromptEvent { id, request }).is_err() {
+        if app.emit(event, Envelope { id, request }).is_err() {
             self.waiting.lock().remove(&id);
             return None;
         }
-        let answer = tokio::time::timeout(PROMPT_TIMEOUT, rx).await;
+        let answer = tokio::time::timeout(timeout, rx).await;
         self.waiting.lock().remove(&id);
         match answer {
             Ok(Ok(v)) if !v.is_null() => Some(v),

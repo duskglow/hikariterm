@@ -31,11 +31,12 @@ pub fn get_settings(state: State<'_, AppState>) -> SettingsSnapshot {
 }
 
 #[tauri::command]
-pub fn save_config(state: State<'_, AppState>, config: Config) -> Result<(), String> {
+pub fn save_config(app: tauri::AppHandle, state: State<'_, AppState>, config: Config) -> Result<(), String> {
     if let Some(store) = &state.store {
         store.save_config(&config).map_err(|e| e.to_string())?;
     }
-    *state.config.lock() = config;
+    let old = std::mem::replace(&mut *state.config.lock(), config.clone()).mcp;
+    crate::mcp::settings_changed(&app, &old, &config.mcp);
     Ok(())
 }
 
