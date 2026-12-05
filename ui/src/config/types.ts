@@ -30,6 +30,7 @@ export interface General {
   open_on_startup: boolean;
   show_sidebar: boolean;
   sidebar_width: number;
+  check_updates: boolean;
 }
 
 export interface EnvVar {

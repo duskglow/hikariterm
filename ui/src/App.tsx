@@ -54,6 +54,7 @@ import { AssistantProvider, tidyOutput, useAssistant } from "./ai/assistant";
 import { terminals } from "./terminals";
 import { PromptHost } from "./components/PromptHost";
 import { McpHost, McpProvider, McpStatusButton } from "./mcp";
+import { UpdateButton, useStartupUpdateCheck } from "./updates";
 import { SettingsPage, type Section as SettingsSection } from "./components/SettingsPage";
 import { Sidebar, type OpenWhere } from "./components/Sidebar";
 
@@ -218,6 +219,7 @@ function Main() {
   const [showSettings, setShowSettings] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>();
   const bodyRef = useRef<HTMLDivElement>(null);
+  useStartupUpdateCheck(ready && config.general.check_updates);
 
   const active = tabs.find((t) => t.id === activeTab);
   const focusedPane = active ? panes[active.focused] : undefined;
@@ -725,6 +727,12 @@ function Main() {
               }}
             />
             <TransfersButton />
+            <UpdateButton
+              onOpen={() => {
+                setSettingsSection("about");
+                setShowSettings(true);
+              }}
+            />
           </div>
         </div>
       </div>

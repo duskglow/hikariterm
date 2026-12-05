@@ -8,7 +8,7 @@ Built with Tauri 2 (Rust backend), React + Fluent UI, and xterm.js.
 
 ## Status
 
-Milestones 1 to 6 are in place:
+Milestones 1 to 7 are in place:
 
 - Tabbed local shells through ConPTY. PowerShell 7, Windows PowerShell, cmd,
   Git Bash and WSL distros are detected automatically, and custom shell
@@ -98,8 +98,8 @@ Milestones 1 to 6 are in place:
 
 ### Connecting Claude Code
 
-Build the bridge (`cargo build -p hikariterm-mcp`; installers will ship it
-next to the app), then:
+The installers put the bridge next to the app. In a dev build, build it with
+`cargo build -p hikariterm-mcp` first. Then:
 
 ```bash
 claude mcp add hikariterm -- "C:\path\to\hikariterm-mcp.exe"
@@ -137,14 +137,18 @@ chpwd() { printf '\033]7;file://%s%s\007' "$HOST" "$PWD"; }; chpwd
 - Rust (stable, MSVC toolchain on Windows) via https://rustup.rs
 - Visual Studio 2022 Build Tools with "Desktop development with C++"
 - Node.js LTS and pnpm (`npm install -g pnpm`)
-- Linux only: `libwebkit2gtk-4.1-dev build-essential libssl-dev libayatana-appindicator3-dev librsvg2-dev`
+- Linux only: `libwebkit2gtk-4.1-dev build-essential libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config`
+
+Installers, the updater, CI, code signing and cutting a release are covered in
+[docs/RELEASING.md](docs/RELEASING.md).
 
 ## Commands
 
 ```bash
 pnpm install          # once
 pnpm dev              # run the app with hot reload
-pnpm build            # build installers into target/release/bundle/
+pnpm build            # build installers (with the MCP bridge) into target/release/bundle/
+pnpm set-version 0.2.0  # set the version in every manifest
 pnpm test             # Rust and UI tests
 ```
 
@@ -201,6 +205,8 @@ go to the OS credential store, and only when you ask.
 | `ui/src/config` | Settings types, layered resolution, color schemes, settings store |
 | `ui/src/panes.ts`, `ui/src/workspace.ts` | Split-pane layout tree and tab/pane state |
 | `ui/src/components` | Sidebar, settings page, dialogs, pane area |
+| `scripts` | Build helpers: bridge sidecar, release config, version bump |
+| `.github/workflows` | CI tests and release builds |
 
 ## Keyboard shortcuts
 
@@ -228,5 +234,5 @@ go to the OS credential store, and only when you ask.
 4. SFTP upload and download, drag and drop, transfers panel ✅
 5. AI assistant: Anthropic, OpenAI-compatible and Ollama providers ✅
 6. MCP server with permission prompts, audit log, stdio bridge and HTTP mode ✅
-7. Packaging: installers, updater, CI for Windows and Linux
+7. Packaging: installers, updater, CI for Windows and Linux, code-signing hooks ✅
 8. Serial and X11 forwarding

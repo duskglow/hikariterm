@@ -141,6 +141,8 @@ pub struct General {
     pub open_on_startup: bool,
     pub show_sidebar: bool,
     pub sidebar_width: u32,
+    /// Look for a new version shortly after startup (release builds only).
+    pub check_updates: bool,
 }
 
 impl Default for General {
@@ -151,6 +153,7 @@ impl Default for General {
             open_on_startup: true,
             show_sidebar: true,
             sidebar_width: 260,
+            check_updates: true,
         }
     }
 }

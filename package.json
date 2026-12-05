@@ -1,10 +1,12 @@
 {
   "name": "hikariterm-root",
   "private": true,
+  "packageManager": "pnpm@12.26.0",
   "scripts": {
     "dev": "tauri dev",
-    "build": "tauri build",
+    "build": "tauri build --config src-tauri/release.conf.json",
     "tauri": "tauri",
+    "set-version": "node scripts/set-version.mjs",
     "test": "cargo test --workspace && pnpm --dir ui test"
   },
   "devDependencies": {

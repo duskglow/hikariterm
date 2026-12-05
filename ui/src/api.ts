@@ -112,6 +112,7 @@ const withChannel = (onEvent: (e: SessionEvent) => void) => {
 };
 
 export const api = {
+  appInfo: () => invoke<AppInfo>("app_info"),
   getSettings: () => invoke<SettingsSnapshot>("get_settings"),
   saveConfig: (config: Config) => invoke<void>("save_config", { config }),
   saveSessionTree: (tree: SessionTree) => invoke<void>("save_session_tree", { tree }),
@@ -230,6 +231,14 @@ export interface McpStatus {
   bridgeFound: boolean;
   snapshot: McpSnapshot;
   auditFile: string;
+}
+
+export interface AppInfo {
+  version: string;
+  /** Whether this build can check for updates (release builds only). */
+  updater: boolean;
+  os: string;
+  arch: string;
 }
 
 export interface McpAuditEntry {

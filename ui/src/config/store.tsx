@@ -19,6 +19,7 @@ export const DEFAULT_CONFIG: Config = {
     open_on_startup: true,
     show_sidebar: true,
     sidebar_width: 260,
+    check_updates: true,
   },
   terminal: {},
   profiles: [],

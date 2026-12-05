@@ -73,17 +73,48 @@ impl AppState {
     }
 }
 
+fn updater_configured(app: &tauri::AppHandle) -> bool {
+    app.config().plugins.0.contains_key("updater")
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppInfo {
+    version: String,
+    /// Whether this build can check for updates.
+    updater: bool,
+    os: &'static str,
+    arch: &'static str,
+}
+
+#[tauri::command]
+fn app_info(app: tauri::AppHandle) -> AppInfo {
+    AppInfo {
+        version: app.package_info().version.to_string(),
+        updater: updater_configured(&app),
+        os: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
+    }
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
         .manage(AppState::load())
         .setup(|app| {
+            // Release builds get an updater section merged into their config
+            // (see scripts/ci-config.mjs); other builds have no updater.
+            if updater_configured(app.handle()) {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             mcp::apply(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            app_info,
             commands::list_sessions,
             commands::open_local_session,
             commands::write_session,

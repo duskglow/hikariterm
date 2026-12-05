@@ -39,9 +39,19 @@ import { TerminalSettingsForm, TextInput } from "./TerminalSettingsForm";
 import { KeysSection, KnownHostsSection } from "./SshSettings";
 import { AiSettingsSection } from "./AiSettings";
 import { McpSettingsSection } from "./McpSettings";
+import { AboutSection } from "./AboutSettings";
 
 export type Section =
-  "general" | "terminal" | "profiles" | "schemes" | "keys" | "known-hosts" | "ai" | "mcp" | "keyboard";
+  | "general"
+  | "terminal"
+  | "profiles"
+  | "schemes"
+  | "keys"
+  | "known-hosts"
+  | "ai"
+  | "mcp"
+  | "keyboard"
+  | "about";
 
 const useStyles = makeStyles({
   root: {
@@ -102,6 +112,7 @@ export function SettingsPage({ onClose, initialSection }: { onClose: () => void;
           <Tab value="ai">AI assistant</Tab>
           <Tab value="mcp">Claude &amp; MCP</Tab>
           <Tab value="keyboard">Keyboard</Tab>
+          <Tab value="about">About &amp; updates</Tab>
         </TabList>
       </div>
       {/* Outside the scrolling area, so it stays visible. */}
@@ -122,6 +133,7 @@ export function SettingsPage({ onClose, initialSection }: { onClose: () => void;
         {section === "ai" && <AiSettingsSection />}
         {section === "mcp" && <McpSettingsSection />}
         {section === "keyboard" && <KeyboardSection />}
+        {section === "about" && <AboutSection />}
       </div>
     </div>
   );
