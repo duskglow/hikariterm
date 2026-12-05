@@ -1,0 +1,131 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+
+use parking_lot::{Mutex, RwLock};
+use serde::Serialize;
+
+use crate::{Capabilities, CoreError, EventSink, Result, Scrollback, Transport, TransportEvent};
+
+pub type SessionId = u64;
+
+pub struct Session {
+    pub id: SessionId,
+    pub kind: &'static str,
+    pub title: RwLock<String>,
+    pub transport: Box<dyn Transport>,
+    pub scrollback: Arc<Mutex<Scrollback>>,
+    alive: Arc<AtomicBool>,
+}
+
+impl Session {
+    pub fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::Relaxed)
+    }
+
+    pub fn info(&self) -> SessionInfo {
+        SessionInfo {
+            id: self.id,
+            kind: self.kind,
+            title: self.title.read().clone(),
+            alive: self.is_alive(),
+            capabilities: self.transport.capabilities(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+    pub id: SessionId,
+    pub kind: &'static str,
+    pub title: String,
+    pub alive: bool,
+    pub capabilities: Capabilities,
+}
+
+/// Owns every open session. Sessions are never limited in number.
+#[derive(Default)]
+pub struct SessionManager {
+    next_id: AtomicU64,
+    sessions: RwLock<HashMap<SessionId, Arc<Session>>>,
+}
+
+impl SessionManager {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Opens a session. `factory` builds the transport and is handed a sink
+    /// that records output into the session's scrollback before forwarding
+    /// every event to `ui_sink`.
+    pub fn open<F>(
+        &self,
+        title: impl Into<String>,
+        scrollback_lines: usize,
+        ui_sink: EventSink,
+        factory: F,
+    ) -> Result<Arc<Session>>
+    where
+        F: FnOnce(EventSink) -> Result<Box<dyn Transport>>,
+    {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let scrollback = Arc::new(Mutex::new(Scrollback::new(scrollback_lines)));
+        let alive = Arc::new(AtomicBool::new(true));
+
+        let sink: EventSink = {
+            let scrollback = scrollback.clone();
+            let alive = alive.clone();
+            Arc::new(move |ev: TransportEvent| {
+                match &ev {
+                    TransportEvent::Data(bytes) => scrollback.lock().feed(bytes),
+                    TransportEvent::Exit(_) => alive.store(false, Ordering::Relaxed),
+                    TransportEvent::Error(_) => {}
+                }
+                ui_sink(ev);
+            })
+        };
+
+        let transport = factory(sink)?;
+        let session = Arc::new(Session {
+            id,
+            kind: transport.kind(),
+            title: RwLock::new(title.into()),
+            transport,
+            scrollback,
+            alive,
+        });
+        self.sessions.write().insert(id, session.clone());
+        Ok(session)
+    }
+
+    pub fn get(&self, id: SessionId) -> Result<Arc<Session>> {
+        self.sessions
+            .read()
+            .get(&id)
+            .cloned()
+            .ok_or(CoreError::SessionNotFound(id))
+    }
+
+    pub fn list(&self) -> Vec<SessionInfo> {
+        let mut v: Vec<_> = self.sessions.read().values().map(|s| s.info()).collect();
+        v.sort_by_key(|s| s.id);
+        v
+    }
+
+    pub fn close(&self, id: SessionId) -> Result<()> {
+        let session = self
+            .sessions
+            .write()
+            .remove(&id)
+            .ok_or(CoreError::SessionNotFound(id))?;
+        session.transport.close()
+    }
+
+    pub fn close_all(&self) {
+        let all: Vec<_> = self.sessions.write().drain().map(|(_, s)| s).collect();
+        for s in all {
+            let _ = s.transport.close();
+        }
+    }
+}

@@ -1,0 +1,32 @@
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+}
+
+/* xterm.js fills its pane; padding lives on the wrapper so fit() is accurate. */
+.terminal-pane {
+  position: absolute;
+  inset: 0;
+  padding: 6px 8px;
+  box-sizing: border-box;
+}
+
+.terminal-pane .xterm {
+  height: 100%;
+}
+
+/* xterm 6 draws its own scrollbar. WebView2 would otherwise also draw a
+   native one on the hidden viewport, which shows up as a white line. */
+.terminal-pane .xterm-viewport {
+  overflow-x: hidden;
+  scrollbar-width: none;
+  /* Let the pane's theme background show in the gap below the last row. */
+  background-color: transparent !important;
+}

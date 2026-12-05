@@ -1,0 +1,10 @@
+[package]
+name = "hikari-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+parking_lot = "0.13.0"
+serde = { version = "1.0.229", features = ["derive"] }
+thiserror = "2.0.21"
+vte = "0.15.0"
