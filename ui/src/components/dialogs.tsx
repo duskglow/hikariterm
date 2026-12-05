@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Button,
+  Caption1,
   Dialog,
   DialogActions,
   DialogBody,
@@ -10,8 +11,13 @@ import {
   Field,
   Input,
   makeStyles,
+  Radio,
+  RadioGroup,
   Select,
+  SpinButton,
+  Switch,
 } from "@fluentui/react-components";
+import { api } from "../api";
 import { new_id } from "../config/ids";
 import { layersAbove, resolveLayers } from "../config/resolve";
 import { useSettings } from "../config/store";
@@ -20,8 +26,11 @@ import { TerminalSettingsForm } from "./TerminalSettingsForm";
 
 const useStyles = makeStyles({
   fields: { display: "flex", flexDirection: "column", gap: "12px" },
+  row: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) 110px", gap: "12px" },
   wide: { width: "min(860px, 92vw)", maxWidth: "none" },
+  medium: { width: "min(560px, 92vw)", maxWidth: "none" },
   scroll: { maxHeight: "65vh", overflowY: "auto", paddingRight: "8px" },
+  saved: { display: "flex", alignItems: "center", gap: "8px" },
 });
 
 /** Folders as indented options, optionally excluding one folder and its descendants. */
@@ -50,32 +59,87 @@ interface SessionDialogProps {
 
 export function SessionDialog({ initial, onClose }: SessionDialogProps) {
   const styles = useStyles();
-  const { tree, visibleProfiles, defaultProfile, updateTree } = useSettings();
+  const { tree, config, visibleProfiles, defaultProfile, updateTree } = useSettings();
   const [name, setName] = useState("");
   const [folder, setFolder] = useState("");
+  const [kind, setKind] = useState<"local" | "ssh">("local");
+  // Local
   const [profile, setProfile] = useState("");
   const [cwd, setCwd] = useState("");
+  // SSH
+  const [host, setHost] = useState("");
+  const [port, setPort] = useState(22);
+  const [user, setUser] = useState("");
+  const [key, setKey] = useState("");
+  const [agent, setAgent] = useState(true);
+  const [jump, setJump] = useState("");
+  const [keepalive, setKeepalive] = useState(30);
+  const [term, setTerm] = useState("");
+  const [password, setPassword] = useState("");
+  const [passwordSaved, setPasswordSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!initial) return;
-    const conn = initial.connection;
+    const c = initial.connection;
     setName(initial.name ?? "");
     setFolder(initial.folder ?? "");
-    setProfile(conn?.profile ?? defaultProfile?.id ?? "");
-    setCwd(conn?.cwd ?? "");
+    setKind(c?.type ?? "local");
+    setProfile(c?.type === "local" ? c.profile : (defaultProfile?.id ?? ""));
+    setCwd(c?.type === "local" ? (c.cwd ?? "") : "");
+    setHost(c?.type === "ssh" ? c.host : "");
+    setPort(c?.type === "ssh" ? c.port : 22);
+    setUser(c?.type === "ssh" ? c.user : "");
+    setKey(c?.type === "ssh" ? (c.key ?? "") : "");
+    setAgent(c?.type === "ssh" ? c.agent : true);
+    setJump(c?.type === "ssh" ? (c.jump ?? "") : "");
+    setKeepalive(c?.type === "ssh" ? c.keepalive : 30);
+    setTerm(c?.type === "ssh" ? (c.term ?? "") : "");
+    setPassword("");
+    setError(null);
+    setPasswordSaved(false);
+    if (initial.id) void api.passwordSaved(initial.id).then(setPasswordSaved, () => {});
   }, [initial, defaultProfile]);
 
   const editing = Boolean(initial?.id);
-  const valid = name.trim() !== "" && profile !== "";
+  const valid =
+    name.trim() !== "" &&
+    (kind === "local"
+      ? profile !== ""
+      : host.trim() !== "" && user.trim() !== "" && port > 0 && port < 65536);
+  // Other SSH sessions can be jump hosts.
+  const jumpHosts = tree.sessions.filter((s) => s.connection.type === "ssh" && s.id !== initial?.id);
 
-  const save = () => {
+  const save = async () => {
+    const id = initial?.id ?? new_id();
     const session: SavedSession = {
-      id: initial?.id ?? new_id(),
+      id,
       name: name.trim(),
       folder: folder || undefined,
-      connection: { type: "local", profile, cwd: cwd.trim() || undefined },
+      connection:
+        kind === "local"
+          ? { type: "local", profile, cwd: cwd.trim() || undefined }
+          : {
+              type: "ssh",
+              host: host.trim(),
+              port,
+              user: user.trim(),
+              key: key || undefined,
+              agent,
+              jump: jump || undefined,
+              keepalive,
+              term: term.trim() || undefined,
+            },
       terminal: initial?.terminal ?? {},
     };
+    if (kind === "ssh" && password) {
+      try {
+        await api.savePassword(id, password);
+      } catch (e) {
+        setError(`The password could not be saved: ${e}`);
+        return;
+      }
+    }
     updateTree((t) => ({
       ...t,
       sessions: editing
@@ -87,16 +151,16 @@ export function SessionDialog({ initial, onClose }: SessionDialogProps) {
 
   return (
     <Dialog open={initial !== null} onOpenChange={(_, d) => !d.open && onClose()}>
-      <DialogSurface>
+      <DialogSurface className={styles.medium}>
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (valid) save();
+            if (valid) void save();
           }}
         >
           <DialogBody>
             <DialogTitle>{editing ? "Edit session" : "New session"}</DialogTitle>
-            <DialogContent className={styles.fields}>
+            <DialogContent className={`${styles.fields} ${styles.scroll}`}>
               <Field label="Name" required>
                 <Input value={name} onChange={(_, d) => setName(d.value)} autoFocus />
               </Field>
@@ -110,18 +174,140 @@ export function SessionDialog({ initial, onClose }: SessionDialogProps) {
                   ))}
                 </Select>
               </Field>
-              <Field label="Shell" required hint="SSH and serial connections come in later versions.">
-                <Select value={profile} onChange={(_, d) => setProfile(d.value)}>
-                  {visibleProfiles.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </Select>
+              <Field label="Connection">
+                <RadioGroup
+                  layout="horizontal"
+                  value={kind}
+                  onChange={(_, d) => setKind(d.value as "local" | "ssh")}
+                >
+                  <Radio value="local" label="Local shell" />
+                  <Radio value="ssh" label="SSH" />
+                </RadioGroup>
               </Field>
-              <Field label="Starting directory" hint="Leave empty to use your home folder.">
-                <Input value={cwd} onChange={(_, d) => setCwd(d.value)} placeholder="C:\path\to\project" />
-              </Field>
+
+              {kind === "local" && (
+                <>
+                  <Field label="Shell" required>
+                    <Select value={profile} onChange={(_, d) => setProfile(d.value)}>
+                      {visibleProfiles.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <Field label="Starting directory" hint="Leave empty to use your home folder.">
+                    <Input
+                      value={cwd}
+                      onChange={(_, d) => setCwd(d.value)}
+                      placeholder="C:\path\to\project"
+                    />
+                  </Field>
+                </>
+              )}
+
+              {kind === "ssh" && (
+                <>
+                  <div className={styles.row}>
+                    <Field label="Host" required>
+                      <Input
+                        value={host}
+                        onChange={(_, d) => setHost(d.value)}
+                        placeholder="server.example.com"
+                      />
+                    </Field>
+                    <Field label="Port">
+                      <SpinButton
+                        value={port}
+                        min={1}
+                        max={65535}
+                        onChange={(_, d) => {
+                          const v = d.value ?? Number(d.displayValue);
+                          if (Number.isInteger(v)) setPort(v);
+                        }}
+                      />
+                    </Field>
+                  </div>
+                  <Field label="Username" required>
+                    <Input value={user} onChange={(_, d) => setUser(d.value)} />
+                  </Field>
+                  <Field
+                    label="SSH key"
+                    hint={
+                      config.keys.length === 0
+                        ? "Add or generate keys in Settings › SSH keys."
+                        : "Tried first, before agent keys and passwords."
+                    }
+                  >
+                    <Select value={key} onChange={(_, d) => setKey(d.value)}>
+                      <option value="">(none)</option>
+                      {config.keys.map((k) => (
+                        <option key={k.id} value={k.id}>
+                          {k.name} ({k.algorithm})
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <Switch
+                    label="Also try keys from the SSH agent or Pageant"
+                    checked={agent}
+                    onChange={(_, d) => setAgent(d.checked)}
+                  />
+                  <Field
+                    label="Password"
+                    hint="Optional. Saved in Windows Credential Manager, never in HikariTerm's files. Leave empty to be asked when connecting."
+                  >
+                    {passwordSaved && !password ? (
+                      <div className={styles.saved}>
+                        <Caption1>A password is saved for this session.</Caption1>
+                        <Button
+                          size="small"
+                          onClick={() => {
+                            if (initial?.id) void api.forgetPassword(initial.id);
+                            setPasswordSaved(false);
+                          }}
+                        >
+                          Forget it
+                        </Button>
+                      </div>
+                    ) : (
+                      <Input type="password" value={password} onChange={(_, d) => setPassword(d.value)} />
+                    )}
+                  </Field>
+                  <Field label="Jump host" hint="Connect through another saved SSH session (like ProxyJump).">
+                    <Select value={jump} onChange={(_, d) => setJump(d.value)}>
+                      <option value="">(none, connect directly)</option>
+                      {jumpHosts.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <div className={styles.row}>
+                    <Field label="Terminal type (TERM)" hint="Leave empty for xterm-256color.">
+                      <Input
+                        value={term}
+                        onChange={(_, d) => setTerm(d.value)}
+                        placeholder="xterm-256color"
+                      />
+                    </Field>
+                    <Field label="Keepalive (s)" hint="0 = off">
+                      <SpinButton
+                        value={keepalive}
+                        min={0}
+                        max={3600}
+                        step={5}
+                        onChange={(_, d) => {
+                          const v = d.value ?? Number(d.displayValue);
+                          if (Number.isInteger(v) && v >= 0) setKeepalive(v);
+                        }}
+                      />
+                    </Field>
+                  </div>
+                </>
+              )}
+              {error && <Caption1 style={{ color: "var(--colorPaletteRedForeground1)" }}>{error}</Caption1>}
             </DialogContent>
             <DialogActions>
               <Button appearance="secondary" onClick={onClose}>

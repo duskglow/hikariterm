@@ -7,7 +7,8 @@ import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, type SessionInfo } from "./api";
+import { api, type SessionEvent, type SessionInfo } from "./api";
+import type { TargetSpec } from "./config/ssh";
 import type { ResolvedTerminal } from "./config/types";
 import { isAppShortcut } from "./shortcuts";
 
@@ -15,13 +16,11 @@ const isWindows = navigator.userAgent.includes("Windows");
 const FALLBACK_FONTS = '"Cascadia Mono", Consolas, "Courier New", monospace';
 
 /** What to start in this pane. */
-export interface Launch {
-  profileId: string;
-  cwd?: string;
+export type Launch = {
   title: string;
   /** Saved session this pane came from, for settings and the tab title. */
   savedSessionId?: string;
-}
+} & ({ kind: "local"; profileId: string; cwd?: string } | { kind: "ssh"; target: TargetSpec; term?: string });
 
 export interface TerminalViewProps {
   launch: Launch;
@@ -34,6 +33,8 @@ export interface TerminalViewProps {
   onExit: (code: number | null) => void;
   onTitle: (title: string) => void;
   onSize: (cols: number, rows: number) => void;
+  /** Start the session again (Enter after it has ended). */
+  onRestart: () => void;
 }
 
 /** A bare family name gets fallbacks; a full CSS list is used as is. */
@@ -116,12 +117,26 @@ export function TerminalView(props: TerminalViewProps) {
 
     let sessionId: number | null = null;
     let closed = false;
+    let ended = false;
     // Input sent before the session id is known (including ConPTY's startup
     // cursor-position reply) is queued, not dropped.
     const pending: string[] = [];
     const send = (data: string) => {
+      if (ended) {
+        // After the session ends, Enter starts it again.
+        if (data === "\r") propsRef.current.onRestart();
+        return;
+      }
       if (sessionId === null) pending.push(data);
       else void api.writeSession(sessionId, data).catch(() => {});
+    };
+    const isSsh = props.launch.kind === "ssh";
+    const end = (code: number | null, message: string) => {
+      if (ended) return;
+      ended = true;
+      const again = isSsh ? "Press Enter to reconnect." : "Press Enter to start it again.";
+      term.write(`\r\n\x1b[2m[${message}] ${again}\x1b[0m\r\n`);
+      propsRef.current.onExit(code);
     };
 
     const copySelection = () => {
@@ -186,34 +201,48 @@ export function TerminalView(props: TerminalViewProps) {
       }),
     ];
 
+    const onEvent = (ev: SessionEvent) => {
+      switch (ev.type) {
+        case "data":
+          term.write(ev.data);
+          break;
+        case "exit": {
+          const code = ev.code !== null ? ` with code ${ev.code}` : "";
+          end(ev.code, isSsh ? `connection closed${code}` : `process exited${code}`);
+          break;
+        }
+        case "error":
+          term.write(`\r\n\x1b[31m${ev.message}\x1b[0m\r\n`);
+          break;
+      }
+    };
+
     const { launch } = props;
-    api
-      .openLocalSession(
-        {
-          profileId: launch.profileId,
-          cwd: launch.cwd,
-          title: launch.title,
-          scrollback: props.settings.scrollback,
-          cols: term.cols,
-          rows: term.rows,
-        },
-        (ev) => {
-          switch (ev.type) {
-            case "data":
-              term.write(ev.data);
-              break;
-            case "exit":
-              term.write(
-                `\r\n\x1b[2m[process exited${ev.code !== null ? ` with code ${ev.code}` : ""}]\x1b[0m\r\n`,
-              );
-              propsRef.current.onExit(ev.code);
-              break;
-            case "error":
-              term.write(`\r\n\x1b[31m${ev.message}\x1b[0m\r\n`);
-              break;
-          }
-        },
-      )
+    const opening =
+      launch.kind === "local"
+        ? api.openLocalSession(
+            {
+              profileId: launch.profileId,
+              cwd: launch.cwd,
+              title: launch.title,
+              scrollback: props.settings.scrollback,
+              cols: term.cols,
+              rows: term.rows,
+            },
+            onEvent,
+          )
+        : api.openSshSession(
+            {
+              target: launch.target,
+              title: launch.title,
+              term: launch.term,
+              scrollback: props.settings.scrollback,
+              cols: term.cols,
+              rows: term.rows,
+            },
+            onEvent,
+          );
+    opening
       .then((info) => {
         if (closed) {
           void api.closeSession(info.id);
@@ -225,8 +254,9 @@ export function TerminalView(props: TerminalViewProps) {
         propsRef.current.onSize(term.cols, term.rows);
       })
       .catch((e) => {
-        term.write(`\x1b[31mFailed to start ${launch.title}: ${e}\x1b[0m\r\n`);
-        propsRef.current.onExit(null);
+        if (closed) return;
+        term.write(`\x1b[31m${isSsh ? "Could not connect" : `Could not start ${launch.title}`}: ${e}\x1b[0m`);
+        end(null, isSsh ? "not connected" : "not started");
       });
 
     const observer = new ResizeObserver(() => safeFit(fit));

@@ -150,6 +150,8 @@ const PaneHost = memo(function PaneHost({ pane, visible, focused, actions: ws }:
   const id = pane.id;
   return (
     <TerminalView
+      // A new generation remounts the view, which starts a fresh session.
+      key={pane.generation}
       launch={pane.launch}
       settings={settings}
       theme={theme}
@@ -160,6 +162,7 @@ const PaneHost = memo(function PaneHost({ pane, visible, focused, actions: ws }:
       onExit={(exitCode) => ws.updatePane(id, { exited: true, exitCode })}
       onTitle={(oscTitle) => ws.updatePane(id, { oscTitle })}
       onSize={(cols, rows) => ws.updatePane(id, { cols, rows })}
+      onRestart={() => ws.restartPane(id)}
     />
   );
 });

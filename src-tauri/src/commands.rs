@@ -29,7 +29,7 @@ pub enum SessionEvent {
 
 /// Turns transport events into UI events on a Tauri channel, decoding UTF-8
 /// across chunk boundaries.
-fn channel_sink(channel: Channel<SessionEvent>) -> EventSink {
+pub(crate) fn channel_sink(channel: Channel<SessionEvent>) -> EventSink {
     let decoder = Mutex::new(Utf8Decoder::new());
     Arc::new(move |ev| {
         let msg = match ev {

@@ -11,6 +11,6 @@ pub mod utf8;
 
 pub use error::{CoreError, Result};
 pub use scrollback::Scrollback;
-pub use session::{Session, SessionId, SessionInfo, SessionManager};
+pub use session::{PendingSession, Session, SessionId, SessionInfo, SessionManager};
 pub use transport::{Capabilities, EventSink, Transport, TransportEvent};
 pub use utf8::Utf8Decoder;

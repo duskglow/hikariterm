@@ -76,6 +76,20 @@ export interface Config {
   profiles: CustomProfile[];
   hidden_profiles: string[];
   color_schemes: ColorScheme[];
+  keys: SshKey[];
+}
+
+/** An SSH key in the key manager (public information only). */
+export interface SshKey {
+  id: string;
+  name: string;
+  path: string;
+  /** HikariTerm owns the file (generated or copied) and deletes it with the key. */
+  managed: boolean;
+  algorithm: string;
+  fingerprint: string;
+  public_key: string;
+  encrypted: boolean;
 }
 
 export interface Folder {
@@ -85,7 +99,26 @@ export interface Folder {
   terminal: TerminalSettings;
 }
 
-export type Connection = { type: "local"; profile: string; cwd?: string };
+export type LocalConnection = { type: "local"; profile: string; cwd?: string };
+
+export type SshConnection = {
+  type: "ssh";
+  host: string;
+  port: number;
+  user: string;
+  /** Key manager id of the key to try first. */
+  key?: string;
+  /** Also try keys from the SSH agent / Pageant. */
+  agent: boolean;
+  /** Saved session id of a jump host. */
+  jump?: string;
+  /** Seconds between keepalives; 0 disables them. */
+  keepalive: number;
+  /** TERM sent to the server; defaults to xterm-256color. */
+  term?: string;
+};
+
+export type Connection = LocalConnection | SshConnection;
 
 export interface SavedSession {
   id: string;

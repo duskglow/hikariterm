@@ -34,12 +34,14 @@ import {
   WindowConsoleRegular,
 } from "@fluentui/react-icons";
 import { SettingsProvider, useSettings } from "./config/store";
-import type { Profile, SavedSession } from "./config/types";
+import type { LocalConnection, Profile, SavedSession, SessionTree } from "./config/types";
+import { isSsh, targetFor } from "./config/ssh";
 import type { Launch } from "./TerminalView";
 import { leafIds, type SplitDir } from "./panes";
 import { matchShortcut } from "./shortcuts";
-import { autoDirFor, useWorkspace, type TabState } from "./workspace";
+import { autoDirFor, useWorkspace, type PaneState, type TabState } from "./workspace";
 import { PaneArea } from "./components/PaneArea";
+import { PromptHost } from "./components/PromptHost";
 import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar, type OpenWhere } from "./components/Sidebar";
 
@@ -115,13 +117,41 @@ export function App() {
   );
 }
 
-const launchFromProfile = (p: Profile): Launch => ({ profileId: p.id, title: p.name });
-const launchFromSaved = (s: SavedSession): Launch => ({
-  profileId: s.connection.profile,
-  cwd: s.connection.cwd,
-  title: s.name,
-  savedSessionId: s.id,
-});
+const launchFromProfile = (p: Profile): Launch => ({ kind: "local", profileId: p.id, title: p.name });
+const launchFromSaved = (s: SavedSession, tree: SessionTree): Launch => {
+  if (isSsh(s)) {
+    return {
+      kind: "ssh",
+      target: targetFor(s, tree),
+      term: s.connection.term,
+      title: s.name,
+      savedSessionId: s.id,
+    };
+  }
+  const c = s.connection as LocalConnection;
+  return { kind: "local", profileId: c.profile, cwd: c.cwd, title: s.name, savedSessionId: s.id };
+};
+
+/** Status bar text for a pane: what it is and whether it is running. */
+function paneStatus(p: PaneState): string {
+  const kind = p.launch.kind === "ssh" ? "ssh" : "local";
+  let state: string;
+  if (p.exited && !p.session) state = p.launch.kind === "ssh" ? "not connected" : "not started";
+  else if (p.exited) state = `exited${p.exitCode != null ? ` (${p.exitCode})` : ""}`;
+  else if (!p.session) state = p.launch.kind === "ssh" ? "connecting" : "starting";
+  else state = "";
+  return [p.launch.title, kind, state].filter(Boolean).join(" · ");
+}
+
+/** An unsaved SSH connection from the quick-connect box. */
+const launchQuick = (user: string, host: string, port: number): Launch => {
+  const label = `${user}@${host}${port !== 22 ? `:${port}` : ""}`;
+  return {
+    kind: "ssh",
+    title: label,
+    target: { label, host, port, user, useAgent: true, keepaliveSecs: 30 },
+  };
+};
 
 function Shell() {
   const styles = useStyles();
@@ -163,11 +193,11 @@ function Shell() {
   const openSaved = useCallback(
     (s: SavedSession, where: OpenWhere) => {
       setShowSettings(false);
-      const launch = launchFromSaved(s);
+      const launch = launchFromSaved(s, settings.tree);
       if (where === "tab") ws.openTab(launch);
       else split(where === "right" ? "row" : "column", launch);
     },
-    [ws, split],
+    [ws, split, settings.tree],
   );
 
   const toggleSidebar = useCallback(
@@ -392,6 +422,10 @@ function Shell() {
               width={config.general.sidebar_width}
               onResize={(w) => updateConfig((c) => ({ ...c, general: { ...c.general, sidebar_width: w } }))}
               onOpen={openSaved}
+              onQuickConnect={(user, host, port) => {
+                setShowSettings(false);
+                ws.openTab(launchQuick(user, host, port));
+              }}
             />
           )}
           <div className={styles.main}>
@@ -439,21 +473,14 @@ function Shell() {
 
         <div className={styles.status}>
           <Caption1>
-            {showSettings
-              ? "Settings"
-              : focusedPane
-                ? `${focusedPane.launch.title} · ${focusedPane.session?.kind ?? "starting"}${
-                    focusedPane.exited
-                      ? ` · exited${focusedPane.exitCode != null ? ` (${focusedPane.exitCode})` : ""}`
-                      : ""
-                  }`
-                : "HikariTerm"}
+            {showSettings ? "Settings" : focusedPane ? paneStatus(focusedPane) : "HikariTerm"}
           </Caption1>
           <Caption1>
             {!showSettings && focusedPane?.cols ? `${focusedPane.cols} × ${focusedPane.rows}` : ""}
           </Caption1>
         </div>
       </div>
+      <PromptHost />
     </FluentProvider>
   );
 }

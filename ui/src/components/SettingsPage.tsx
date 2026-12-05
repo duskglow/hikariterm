@@ -36,8 +36,9 @@ import type { ColorScheme, CustomProfile, General } from "../config/types";
 import { SHORTCUT_HELP } from "../shortcuts";
 import { SchemeSwatch } from "./SchemeSwatch";
 import { TerminalSettingsForm, TextInput } from "./TerminalSettingsForm";
+import { KeysSection, KnownHostsSection } from "./SshSettings";
 
-type Section = "general" | "terminal" | "profiles" | "schemes" | "keyboard";
+type Section = "general" | "terminal" | "profiles" | "schemes" | "keys" | "known-hosts" | "keyboard";
 
 const useStyles = makeStyles({
   root: {
@@ -93,6 +94,8 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
           <Tab value="terminal">Terminal</Tab>
           <Tab value="profiles">Shell profiles</Tab>
           <Tab value="schemes">Color schemes</Tab>
+          <Tab value="keys">SSH keys</Tab>
+          <Tab value="known-hosts">Known hosts</Tab>
           <Tab value="keyboard">Keyboard</Tab>
         </TabList>
       </div>
@@ -108,6 +111,8 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
         {section === "terminal" && <TerminalSection />}
         {section === "profiles" && <ProfilesSection />}
         {section === "schemes" && <SchemesSection />}
+        {section === "keys" && <KeysSection />}
+        {section === "known-hosts" && <KnownHostsSection />}
         {section === "keyboard" && <KeyboardSection />}
       </div>
     </div>

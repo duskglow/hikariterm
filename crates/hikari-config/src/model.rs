@@ -13,6 +13,27 @@ pub struct Config {
     pub hidden_profiles: Vec<String>,
     /// Imported or user-made color schemes. Built-in schemes live in the UI.
     pub color_schemes: Vec<ColorScheme>,
+    /// SSH keys known to the key manager.
+    pub keys: Vec<SshKey>,
+}
+
+/// An SSH private key in the key manager. Only public information is stored
+/// here; the private key stays in its file and any passphrase in the keyring.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SshKey {
+    pub id: String,
+    pub name: String,
+    /// Path of the private key file.
+    pub path: String,
+    /// True when HikariTerm owns the file (generated or imported by copy) and
+    /// may delete it; false for keys linked in place, such as ~/.ssh/id_ed25519.
+    pub managed: bool,
+    pub algorithm: String,
+    pub fingerprint: String,
+    /// OpenSSH public key line, ready for authorized_keys.
+    pub public_key: String,
+    pub encrypted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -178,8 +199,8 @@ impl Default for SavedSession {
     }
 }
 
-/// How a saved session connects. SSH and serial variants arrive in later
-/// milestones; unknown kinds fail to parse rather than being silently lost.
+/// How a saved session connects. A serial variant arrives in a later
+/// milestone; unknown kinds fail to parse rather than being silently lost.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Connection {
@@ -189,6 +210,39 @@ pub enum Connection {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
     },
+    Ssh {
+        host: String,
+        #[serde(default = "default_ssh_port")]
+        port: u16,
+        user: String,
+        /// Key manager id of the key to try first.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+        /// Also try keys from the SSH agent / Pageant.
+        #[serde(default = "default_true")]
+        agent: bool,
+        /// Saved session id of a jump host (ProxyJump).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        jump: Option<String>,
+        /// Seconds between keepalives; 0 disables them.
+        #[serde(default = "default_keepalive")]
+        keepalive: u32,
+        /// TERM value sent to the server.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        term: Option<String>,
+    },
+}
+
+fn default_ssh_port() -> u16 {
+    22
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_keepalive() -> u32 {
+    30
 }
 
 /// New random id for folders, sessions and profiles.

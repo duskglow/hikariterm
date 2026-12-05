@@ -169,9 +169,35 @@ mod tests {
                     cwd: Some(r"C:\src".into()),
                 },
                 terminal: TerminalSettings::default(),
+            },
+            SavedSession {
+                id: "s2".into(),
+                name: "web".into(),
+                folder: None,
+                connection: Connection::Ssh {
+                    host: "web.example".into(),
+                    port: 2222,
+                    user: "admin".into(),
+                    key: Some("k1".into()),
+                    agent: true,
+                    jump: Some("s3".into()),
+                    keepalive: 30,
+                    term: None,
+                },
+                terminal: TerminalSettings::default(),
             }],
         };
         store.save_sessions(&tree).unwrap();
+
+        // Minimal hand-written SSH entries get sensible defaults.
+        let minimal: SessionTree = toml::from_str(
+            "[[sessions]]\nid = \"m\"\nname = \"m\"\n[sessions.connection]\ntype = \"ssh\"\nhost = \"h\"\nuser = \"u\"\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            minimal.sessions[0].connection,
+            Connection::Ssh { port: 22, agent: true, keepalive: 30, .. }
+        ));
 
         let mut report = LoadReport::default();
         assert_eq!(store.load_config(&mut report), config);

@@ -1,0 +1,22 @@
+[package]
+name = "hikari-ssh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+async-trait = "0.1.92"
+dirs = "7.0.0"
+hikari-core = { version = "0.1.0", path = "../hikari-core" }
+keyring = "4.2.0"
+parking_lot = "0.13.0"
+rand = { version = "0.10", features = ["thread_rng"] }
+russh = { version = "0.66.0", default-features = false, features = ["ring", "flate2", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
+serde = { version = "1.0.229", features = ["derive"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+
+[dev-dependencies]
+hikari-pty = { path = "../hikari-pty" }
+tempfile = "3.27.0"

@@ -24,6 +24,7 @@ export const DEFAULT_CONFIG: Config = {
   profiles: [],
   hidden_profiles: [],
   color_schemes: [],
+  keys: [],
 };
 
 interface SettingsState {

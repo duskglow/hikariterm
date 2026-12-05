@@ -29,8 +29,12 @@ import {
   TabAddRegular,
   WindowConsoleRegular,
   AddRegular,
+  ServerRegular,
+  PlugConnectedRegular,
 } from "@fluentui/react-icons";
+import { Input } from "@fluentui/react-components";
 import { new_id } from "../config/ids";
+import { parseQuickConnect } from "../config/ssh";
 import { useSettings } from "../config/store";
 import type { Folder, SavedSession, SessionTree } from "../config/types";
 import {
@@ -76,6 +80,47 @@ interface SidebarProps {
   width: number;
   onResize: (width: number) => void;
   onOpen: (session: SavedSession, where: OpenWhere) => void;
+  /** Opens an unsaved SSH connection typed into the quick-connect box. */
+  onQuickConnect: (user: string, host: string, port: number) => void;
+}
+
+/** Quick-connect box: `user@host[:port]`, Enter connects. */
+function QuickConnect({ onConnect }: { onConnect: SidebarProps["onQuickConnect"] }) {
+  const [text, setText] = useState("");
+  const parsed = parseQuickConnect(text);
+  const go = () => {
+    if (!parsed) return;
+    onConnect(parsed.user, parsed.host, parsed.port);
+    setText("");
+  };
+  return (
+    <Input
+      size="small"
+      style={{ margin: "0 8px 6px", minWidth: 0 }}
+      placeholder="Quick connect: user@host:port"
+      aria-label="Quick connect"
+      value={text}
+      onChange={(_, d) => setText(d.value)}
+      onKeyDown={(e) => e.key === "Enter" && go()}
+      contentAfter={
+        <Button
+          appearance="transparent"
+          size="small"
+          icon={<PlugConnectedRegular />}
+          aria-label="Connect"
+          disabled={!parsed}
+          onClick={go}
+        />
+      }
+    />
+  );
+}
+
+/** One-line summary of where a saved session goes, for its tooltip. */
+function describe(s: SavedSession, profileName: (id: string) => string): string {
+  const c = s.connection;
+  if (c.type === "ssh") return `${c.user}@${c.host}${c.port !== 22 ? `:${c.port}` : ""}`;
+  return `${profileName(c.profile)}${c.cwd ? ` · ${c.cwd}` : ""}`;
 }
 
 function byName<T extends { name: string }>(a: T, b: T) {
@@ -108,7 +153,7 @@ function loadExpanded(): Set<TreeItemValue> {
   }
 }
 
-export function Sidebar({ width, onResize, onOpen }: SidebarProps) {
+export function Sidebar({ width, onResize, onOpen, onQuickConnect }: SidebarProps) {
   const styles = useStyles();
   const { tree, updateTree, visibleProfiles } = useSettings();
   const [query, setQuery] = useState("");
@@ -171,11 +216,13 @@ export function Sidebar({ width, onResize, onOpen }: SidebarProps) {
         <TreeItem
           itemType="leaf"
           value={s.id}
-          title={`${s.name} · ${profileName(s.connection.profile)}${s.connection.cwd ? ` · ${s.connection.cwd}` : ""}\nDouble-click to open`}
+          title={`${s.name} · ${describe(s, profileName)}\nDouble-click to open`}
           onDoubleClick={() => onOpen(s, "tab")}
           onKeyDown={(e) => e.key === "Enter" && onOpen(s, "tab")}
         >
-          <TreeItemLayout iconBefore={<WindowConsoleRegular />}>
+          <TreeItemLayout
+            iconBefore={s.connection.type === "ssh" ? <ServerRegular /> : <WindowConsoleRegular />}
+          >
             <span className={styles.itemName}>{s.name}</span>
           </TreeItemLayout>
         </TreeItem>
@@ -301,6 +348,7 @@ export function Sidebar({ width, onResize, onOpen }: SidebarProps) {
           />
         </Tooltip>
       </div>
+      <QuickConnect onConnect={onQuickConnect} />
       <SearchBox
         className={styles.search}
         size="small"

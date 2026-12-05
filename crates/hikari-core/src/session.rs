@@ -44,6 +44,16 @@ pub struct SessionInfo {
     pub capabilities: Capabilities,
 }
 
+/// A session whose transport is still being created. Output sent to `sink`
+/// before [`SessionManager::finish`] is already recorded in its scrollback.
+pub struct PendingSession {
+    pub id: SessionId,
+    pub sink: EventSink,
+    title: String,
+    scrollback: Arc<Mutex<Scrollback>>,
+    alive: Arc<AtomicBool>,
+}
+
 /// Owns every open session. Sessions are never limited in number.
 #[derive(Default)]
 pub struct SessionManager {
@@ -69,6 +79,15 @@ impl SessionManager {
     where
         F: FnOnce(EventSink) -> Result<Box<dyn Transport>>,
     {
+        let pending = self.prepare(title, scrollback_lines, ui_sink);
+        let transport = factory(pending.sink.clone())?;
+        Ok(self.finish(pending, transport))
+    }
+
+    /// First half of opening a session whose transport is created
+    /// asynchronously (SSH): returns the sink to hand to the transport.
+    /// Complete with [`SessionManager::finish`].
+    pub fn prepare(&self, title: impl Into<String>, scrollback_lines: usize, ui_sink: EventSink) -> PendingSession {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let scrollback = Arc::new(Mutex::new(Scrollback::new(scrollback_lines)));
         let alive = Arc::new(AtomicBool::new(true));
@@ -85,18 +104,26 @@ impl SessionManager {
                 ui_sink(ev);
             })
         };
-
-        let transport = factory(sink)?;
-        let session = Arc::new(Session {
+        PendingSession {
             id,
-            kind: transport.kind(),
-            title: RwLock::new(title.into()),
-            transport,
+            title: title.into(),
+            sink,
             scrollback,
             alive,
+        }
+    }
+
+    pub fn finish(&self, pending: PendingSession, transport: Box<dyn Transport>) -> Arc<Session> {
+        let session = Arc::new(Session {
+            id: pending.id,
+            kind: transport.kind(),
+            title: RwLock::new(pending.title),
+            transport,
+            scrollback: pending.scrollback,
+            alive: pending.alive,
         });
-        self.sessions.write().insert(id, session.clone());
-        Ok(session)
+        self.sessions.write().insert(pending.id, session.clone());
+        session
     }
 
     pub fn get(&self, id: SessionId) -> Result<Arc<Session>> {

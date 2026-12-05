@@ -1,6 +1,7 @@
 // Typed wrappers around the Tauri commands in src-tauri/src.
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { Config, SessionTree, SettingsSnapshot } from "./config/types";
+import type { TargetSpec } from "./config/ssh";
+import type { Config, SessionTree, SettingsSnapshot, SshKey } from "./config/types";
 
 export interface Capabilities {
   resize: boolean;
@@ -28,20 +29,88 @@ export interface LocalSessionRequest {
   rows: number;
 }
 
+export interface SshSessionRequest {
+  target: TargetSpec;
+  title: string;
+  scrollback?: number;
+  term?: string;
+  cols: number;
+  rows: number;
+}
+
+export type KeyType = "ed25519" | "ecdsa-p256" | "rsa-3072" | "rsa-4096";
+
+export interface KnownHost {
+  hosts: string;
+  host: string;
+  port: number;
+  algorithm: string;
+  fingerprint: string;
+}
+
+export interface SshPaths {
+  keysDir: string;
+  knownHosts: string;
+  opensshDir: string | null;
+}
+
+/** Error text from `import_key` when the key needs its passphrase. */
+export const NEEDS_PASSPHRASE = "needs-passphrase";
+
+const withChannel = (onEvent: (e: SessionEvent) => void) => {
+  const channel = new Channel<SessionEvent>();
+  channel.onmessage = onEvent;
+  return channel;
+};
+
 export const api = {
   getSettings: () => invoke<SettingsSnapshot>("get_settings"),
   saveConfig: (config: Config) => invoke<void>("save_config", { config }),
   saveSessionTree: (tree: SessionTree) => invoke<void>("save_session_tree", { tree }),
   listMonospaceFonts: () => invoke<string[]>("list_monospace_fonts"),
 
-  openLocalSession: (request: LocalSessionRequest, onEvent: (e: SessionEvent) => void) => {
-    const channel = new Channel<SessionEvent>();
-    channel.onmessage = onEvent;
-    return invoke<SessionInfo>("open_local_session", { request, onEvent: channel });
-  },
+  openLocalSession: (request: LocalSessionRequest, onEvent: (e: SessionEvent) => void) =>
+    invoke<SessionInfo>("open_local_session", { request, onEvent: withChannel(onEvent) }),
+  openSshSession: (request: SshSessionRequest, onEvent: (e: SessionEvent) => void) =>
+    invoke<SessionInfo>("open_ssh_session", { request, onEvent: withChannel(onEvent) }),
   writeSession: (id: number, data: string) => invoke<void>("write_session", { id, data }),
   resizeSession: (id: number, cols: number, rows: number) =>
     invoke<void>("resize_session", { id, cols, rows }),
   closeSession: (id: number) => invoke<void>("close_session", { id }),
   sessionTail: (id: number, lines: number) => invoke<string[]>("session_tail", { id, lines }),
+
+  // Connection prompts (host keys, passwords, keyboard-interactive).
+  answerPrompt: (id: number, answer: unknown) => invoke<void>("answer_prompt", { id, answer }),
+
+  // Key manager.
+  generateKey: (request: {
+    name: string;
+    keyType: KeyType;
+    comment: string;
+    passphrase?: string;
+    rememberPassphrase: boolean;
+  }) => invoke<SshKey>("generate_key", { request }),
+  importKey: (request: {
+    path: string;
+    name: string;
+    copy: boolean;
+    passphrase?: string;
+    rememberPassphrase: boolean;
+  }) => invoke<SshKey>("import_key", { request }),
+  deleteKey: (key: SshKey) => invoke<void>("delete_key", { key }),
+  keyPassphraseSaved: (id: string) => invoke<boolean>("key_passphrase_saved", { id }),
+  forgetKeyPassphrase: (id: string) => invoke<void>("forget_key_passphrase", { id }),
+  installPublicKey: (target: TargetSpec, keyId: string) =>
+    invoke<string>("install_public_key", { target, keyId }),
+
+  // Known hosts.
+  listKnownHosts: () => invoke<KnownHost[]>("list_known_hosts"),
+  removeKnownHost: (host: string, port: number) => invoke<number>("remove_known_host", { host, port }),
+
+  // Saved passwords (OS credential store).
+  passwordSaved: (sessionId: string) => invoke<boolean>("password_saved", { sessionId }),
+  savePassword: (sessionId: string, password: string) =>
+    invoke<void>("save_password", { sessionId, password }),
+  forgetPassword: (sessionId: string) => invoke<void>("forget_password", { sessionId }),
+  sshPaths: () => invoke<SshPaths>("ssh_paths"),
 };

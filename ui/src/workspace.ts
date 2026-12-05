@@ -24,6 +24,8 @@ export interface PaneState {
   oscTitle?: string;
   cols?: number;
   rows?: number;
+  /** Bumped to start the session again in the same pane. */
+  generation: number;
 }
 
 export interface TabState {
@@ -49,12 +51,13 @@ type Action =
   | { type: "select-tab"; tabId: string }
   | { type: "cycle-tab"; delta: number }
   | { type: "set-ratio"; tabId: string; splitId: string; ratio: number }
-  | { type: "update-pane"; paneId: string; patch: Partial<PaneState> };
+  | { type: "update-pane"; paneId: string; patch: Partial<PaneState> }
+  | { type: "restart-pane"; paneId: string };
 
 const uid = () => crypto.randomUUID();
 
 function newPane(launch: Launch): PaneState {
-  return { id: uid(), launch, exited: false };
+  return { id: uid(), launch, exited: false, generation: 0 };
 }
 
 function tabOf(s: WorkspaceState, paneId: string): TabState | undefined {
@@ -149,6 +152,12 @@ function reducer(s: WorkspaceState, a: Action): WorkspaceState {
       const p = s.panes[a.paneId];
       return p ? { ...s, panes: { ...s.panes, [a.paneId]: { ...p, ...a.patch } } } : s;
     }
+    case "restart-pane": {
+      const p = s.panes[a.paneId];
+      if (!p) return s;
+      const fresh: PaneState = { id: p.id, launch: p.launch, exited: false, generation: p.generation + 1 };
+      return { ...s, panes: { ...s.panes, [a.paneId]: fresh } };
+    }
   }
 }
 
@@ -171,6 +180,7 @@ export function useWorkspace() {
         dispatch({ type: "set-ratio", tabId, splitId, ratio }),
       updatePane: (paneId: string, patch: Partial<PaneState>) =>
         dispatch({ type: "update-pane", paneId, patch }),
+      restartPane: (paneId: string) => dispatch({ type: "restart-pane", paneId }),
     }),
     [],
   );
