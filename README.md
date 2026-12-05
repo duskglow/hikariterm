@@ -8,7 +8,7 @@ Built with Tauri 2 (Rust backend), React + Fluent UI, and xterm.js.
 
 ## Status
 
-Milestones 1 to 4 are in place:
+Milestones 1 to 5 are in place:
 
 - Tabbed local shells through ConPTY. PowerShell 7, Windows PowerShell, cmd,
   Git Bash and WSL distros are detected automatically, and custom shell
@@ -53,7 +53,35 @@ Milestones 1 to 4 are in place:
   - Downloads are written to a `.part` file and renamed when complete;
     cancelled uploads and downloads leave no partial files.
 
-The AI assistant and MCP follow; see the milestones below.
+- An AI assistant for terminal output:
+  - Select text and press Ctrl+Shift+A (or click the "Ask AI" chip): the
+    selection and recent output from the same terminal open in the Assistant
+    panel with quick questions ("What does this mean?", "How do I fix this?",
+    "Explain this command", "Summarize output", plus your own). Follow-up
+    questions keep the conversation.
+  - Providers: Claude (Anthropic API), any OpenAI-compatible server (OpenAI,
+    LM Studio, llama.cpp, vLLM, OpenRouter, Ollama's /v1), and Ollama's own
+    API for local models. Pick a default, override it per saved session or
+    per question. API keys live in Windows Credential Manager.
+  - Claude requests use `claude-opus-5-5` by default with adaptive thinking
+    and an adjustable effort level, and turn on server-side refusal fallback
+    for models that support it, so a declined answer is retried on another
+    model.
+  - Before text leaves the computer, likely secrets (passwords, tokens, API
+    keys, private keys, credentials in URLs) are masked; the panel shows how
+    many and whether the provider is local or in the cloud.
+  - Commands in answers have Copy and Insert. Insert pastes into the terminal
+    the question came from and never presses Enter; several lines in a shell
+    without bracketed paste ask first.
+
+MCP follows; see the milestones below.
+
+### Checking an AI provider from the command line
+
+```bash
+cargo run -p hikari-llm --example ask -- ollama llama3.1:8b "What does EADDRINUSE mean?"
+HIKARI_API_KEY=sk-ant-... cargo run -p hikari-llm --example ask -- anthropic claude-opus-5-5 "What does EADDRINUSE mean?"
+```
 
 ### Uploading into the shell's current folder
 
@@ -132,7 +160,8 @@ go to the OS credential store, and only when you ask.
 | `crates/hikari-core` | `Transport` trait, session manager, plain-text scrollback, UTF-8 decoding |
 | `crates/hikari-pty` | Local shells via ConPTY / Unix PTY, shell detection |
 | `crates/hikari-config` | Settings model and TOML storage |
-| `crates/hikari-ssh` | SSH connect and sign-in, host keys, key manager, keyring secrets, SSH terminal transport |
+| `crates/hikari-ssh` | SSH connect and sign-in, host keys, key manager, keyring secrets, SSH terminal transport, SFTP |
+| `crates/hikari-llm` | AI providers (Claude over raw HTTP, OpenAI-compatible, Ollama), streaming, secret masking |
 | `src-tauri` | Tauri app: commands and event channels to the UI |
 | `ui/src/config` | Settings types, layered resolution, color schemes, settings store |
 | `ui/src/panes.ts`, `ui/src/workspace.ts` | Split-pane layout tree and tab/pane state |
@@ -151,6 +180,7 @@ go to the OS credential store, and only when you ask.
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste |
 | Ctrl+Shift+B | Show or hide the sidebar |
 | Ctrl+Shift+E | Show or hide the Files panel (SSH sessions) |
+| Ctrl+Shift+A | Ask the AI assistant about the selection (or open it) |
 | Ctrl+, | Settings |
 | Right-click | Copy the selection, or paste (configurable) |
 | Middle-click a tab | Close it |
@@ -161,7 +191,7 @@ go to the OS credential store, and only when you ask.
 2. Layered config (global, folder, session), settings UI, session tree, themes and fonts, split panes ✅
 3. SSH: all auth methods, known_hosts, key manager, OS keyring ✅ (port forwarding moves to a later milestone)
 4. SFTP upload and download, drag and drop, transfers panel ✅
-5. AI assistant: Anthropic, OpenAI-compatible and Ollama providers
+5. AI assistant: Anthropic, OpenAI-compatible and Ollama providers ✅
 6. MCP server with permission prompts, audit log, stdio bridge and HTTP mode
 7. Packaging: installers, updater, CI for Windows and Linux
 8. Serial and X11 forwarding

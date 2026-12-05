@@ -37,8 +37,10 @@ import { SHORTCUT_HELP } from "../shortcuts";
 import { SchemeSwatch } from "./SchemeSwatch";
 import { TerminalSettingsForm, TextInput } from "./TerminalSettingsForm";
 import { KeysSection, KnownHostsSection } from "./SshSettings";
+import { AiSettingsSection } from "./AiSettings";
 
-type Section = "general" | "terminal" | "profiles" | "schemes" | "keys" | "known-hosts" | "keyboard";
+export type Section =
+  "general" | "terminal" | "profiles" | "schemes" | "keys" | "known-hosts" | "ai" | "keyboard";
 
 const useStyles = makeStyles({
   root: {
@@ -56,7 +58,7 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground2,
   },
   main: { flexGrow: 1, overflowY: "auto", padding: "20px 32px 48px", position: "relative" },
-  close: { position: "absolute", top: "12px", right: "12px" },
+  close: { position: "absolute", top: "12px", right: "20px", zIndex: 1 },
   heading: { display: "block", marginBottom: "4px" },
   lead: { display: "block", color: tokens.colorNeutralForeground3, marginBottom: "16px", maxWidth: "720px" },
   fields: { display: "flex", flexDirection: "column", gap: "16px", maxWidth: "520px" },
@@ -83,9 +85,9 @@ const useStyles = makeStyles({
   kbd: { fontFamily: '"Cascadia Mono", Consolas, monospace', whiteSpace: "nowrap" },
 });
 
-export function SettingsPage({ onClose }: { onClose: () => void }) {
+export function SettingsPage({ onClose, initialSection }: { onClose: () => void; initialSection?: Section }) {
   const styles = useStyles();
-  const [section, setSection] = useState<Section>("general");
+  const [section, setSection] = useState<Section>(initialSection ?? "general");
   return (
     <div className={styles.root} role="region" aria-label="Settings">
       <div className={styles.nav}>
@@ -96,23 +98,26 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
           <Tab value="schemes">Color schemes</Tab>
           <Tab value="keys">SSH keys</Tab>
           <Tab value="known-hosts">Known hosts</Tab>
+          <Tab value="ai">AI assistant</Tab>
           <Tab value="keyboard">Keyboard</Tab>
         </TabList>
       </div>
+      {/* Outside the scrolling area, so it stays visible. */}
+      <Button
+        className={styles.close}
+        appearance="subtle"
+        icon={<DismissRegular />}
+        aria-label="Close settings"
+        onClick={onClose}
+      />
       <div className={styles.main}>
-        <Button
-          className={styles.close}
-          appearance="subtle"
-          icon={<DismissRegular />}
-          aria-label="Close settings"
-          onClick={onClose}
-        />
         {section === "general" && <GeneralSection />}
         {section === "terminal" && <TerminalSection />}
         {section === "profiles" && <ProfilesSection />}
         {section === "schemes" && <SchemesSection />}
         {section === "keys" && <KeysSection />}
         {section === "known-hosts" && <KnownHostsSection />}
+        {section === "ai" && <AiSettingsSection />}
         {section === "keyboard" && <KeyboardSection />}
       </div>
     </div>

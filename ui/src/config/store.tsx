@@ -25,6 +25,15 @@ export const DEFAULT_CONFIG: Config = {
   hidden_profiles: [],
   color_schemes: [],
   keys: [],
+  ai: {
+    providers: [],
+    default_provider: "",
+    redact: true,
+    redact_local: false,
+    context_lines: 40,
+    include_hostname: false,
+    presets: [],
+  },
 };
 
 interface SettingsState {
@@ -127,6 +136,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
             ...DEFAULT_CONFIG,
             ...snap.config,
             general: { ...DEFAULT_CONFIG.general, ...snap.config.general },
+            ai: { ...DEFAULT_CONFIG.ai, ...snap.config.ai },
           },
           tree: snap.tree,
           detectedShells: snap.detectedShells,

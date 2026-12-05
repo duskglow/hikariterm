@@ -78,6 +78,7 @@ export function SessionDialog({ initial, onClose }: SessionDialogProps) {
   const [password, setPassword] = useState("");
   const [passwordSaved, setPasswordSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [aiProvider, setAiProvider] = useState("");
 
   useEffect(() => {
     if (!initial) return;
@@ -95,6 +96,7 @@ export function SessionDialog({ initial, onClose }: SessionDialogProps) {
     setJump(c?.type === "ssh" ? (c.jump ?? "") : "");
     setKeepalive(c?.type === "ssh" ? c.keepalive : 30);
     setTerm(c?.type === "ssh" ? (c.term ?? "") : "");
+    setAiProvider(initial.ai_provider ?? "");
     setPassword("");
     setError(null);
     setPasswordSaved(false);
@@ -131,6 +133,7 @@ export function SessionDialog({ initial, onClose }: SessionDialogProps) {
               term: term.trim() || undefined,
             },
       terminal: initial?.terminal ?? {},
+      ai_provider: aiProvider || undefined,
     };
     if (kind === "ssh" && password) {
       try {
@@ -306,6 +309,18 @@ export function SessionDialog({ initial, onClose }: SessionDialogProps) {
                     </Field>
                   </div>
                 </>
+              )}
+              {config.ai.providers.length > 0 && (
+                <Field label="AI provider" hint="Used by the assistant for questions about this session.">
+                  <Select value={aiProvider} onChange={(_, d) => setAiProvider(d.value)}>
+                    <option value="">(default)</option>
+                    {config.ai.providers.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
               )}
               {error && <Caption1 style={{ color: "var(--colorPaletteRedForeground1)" }}>{error}</Caption1>}
             </DialogContent>

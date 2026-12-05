@@ -1,7 +1,7 @@
 // Typed wrappers around the Tauri commands in src-tauri/src.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { TargetSpec } from "./config/ssh";
-import type { Config, SessionTree, SettingsSnapshot, SshKey } from "./config/types";
+import type { AiProvider, Config, SessionTree, SettingsSnapshot, SshKey } from "./config/types";
 
 export interface Capabilities {
   resize: boolean;
@@ -56,6 +56,24 @@ export interface SshPaths {
 
 /** Error text from `import_key` when the key needs its passphrase. */
 export const NEEDS_PASSPHRASE = "needs-passphrase";
+
+export interface AiChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+/** Streamed events for one assistant answer (src-tauri/src/ai.rs). */
+export type AiEvent =
+  | { type: "started"; provider: string; model: string; local: boolean }
+  | { type: "redacted"; count: number }
+  | { type: "model"; model: string }
+  | { type: "thinking" }
+  | { type: "text"; text: string }
+  | { type: "fallback"; from: string; to: string }
+  | { type: "refusal"; category: string | null; explanation: string | null }
+  | { type: "done"; stopReason: string | null; inputTokens: number | null; outputTokens: number | null }
+  | { type: "error"; message: string }
+  | { type: "cancelled" };
 
 export interface RemoteEntry {
   name: string;
@@ -160,4 +178,16 @@ export const api = {
   startDownload: (sessionId: number, remotePaths: string[], localDir: string, conflict: Conflict) =>
     invoke<number[]>("start_download", { sessionId, remotePaths, localDir, conflict }),
   cancelTransfer: (id: number) => invoke<void>("cancel_transfer", { id }),
+
+  // AI assistant.
+  aiAsk: (request: { providerId?: string; messages: AiChatMessage[] }, onEvent: (e: AiEvent) => void) => {
+    const channel = new Channel<AiEvent>();
+    channel.onmessage = onEvent;
+    return invoke<number>("ai_ask", { request, onEvent: channel });
+  },
+  aiCancel: (id: number) => invoke<void>("ai_cancel", { id }),
+  aiListModels: (provider: AiProvider) => invoke<string[]>("ai_list_models", { provider }),
+  aiKeySaved: (providerId: string) => invoke<boolean>("ai_key_saved", { providerId }),
+  aiSaveKey: (providerId: string, key: string) => invoke<void>("ai_save_key", { providerId, key }),
+  aiForgetKey: (providerId: string) => invoke<void>("ai_forget_key", { providerId }),
 };

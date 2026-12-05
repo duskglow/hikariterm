@@ -77,6 +77,37 @@ export interface Config {
   hidden_profiles: string[];
   color_schemes: ColorScheme[];
   keys: SshKey[];
+  ai: AiSettings;
+}
+
+export type AiProviderKind = "anthropic" | "openai" | "ollama";
+
+export interface AiProvider {
+  id: string;
+  name: string;
+  kind: AiProviderKind;
+  /** Empty for the provider's usual address. */
+  base_url: string;
+  model: string;
+  /** Claude only. Unset uses the model's default. */
+  effort?: "low" | "medium" | "high" | "xhigh" | "max";
+  max_tokens?: number;
+}
+
+export interface AiPreset {
+  id: string;
+  name: string;
+  prompt: string;
+}
+
+export interface AiSettings {
+  providers: AiProvider[];
+  default_provider: string;
+  redact: boolean;
+  redact_local: boolean;
+  context_lines: number;
+  include_hostname: boolean;
+  presets: AiPreset[];
 }
 
 /** An SSH key in the key manager (public information only). */
@@ -126,6 +157,8 @@ export interface SavedSession {
   folder?: string;
   connection: Connection;
   terminal: TerminalSettings;
+  /** AI provider id for this session; unset uses the default. */
+  ai_provider?: string;
 }
 
 export interface SessionTree {

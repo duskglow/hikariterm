@@ -15,6 +15,65 @@ pub struct Config {
     pub color_schemes: Vec<ColorScheme>,
     /// SSH keys known to the key manager.
     pub keys: Vec<SshKey>,
+    pub ai: AiSettings,
+}
+
+/// The AI assistant. API keys are kept in the OS credential store.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiSettings {
+    pub providers: Vec<AiProvider>,
+    /// Provider id used unless a saved session picks another.
+    pub default_provider: String,
+    /// Mask likely secrets before sending text to a provider off this machine.
+    pub redact: bool,
+    /// Also mask secrets for providers on this machine (Ollama, LM Studio).
+    pub redact_local: bool,
+    /// Lines of recent output sent along with a selection.
+    pub context_lines: u32,
+    /// Tell the model the SSH host name (otherwise just "an SSH server").
+    pub include_hostname: bool,
+    /// User-defined quick questions, shown after the built-in ones.
+    pub presets: Vec<AiPreset>,
+}
+
+impl Default for AiSettings {
+    fn default() -> Self {
+        Self {
+            providers: Vec::new(),
+            default_provider: String::new(),
+            redact: true,
+            redact_local: false,
+            context_lines: 40,
+            include_hostname: false,
+            presets: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiProvider {
+    pub id: String,
+    pub name: String,
+    /// "anthropic", "openai" (any OpenAI-compatible server) or "ollama".
+    pub kind: String,
+    /// Empty for the provider's usual address.
+    pub base_url: String,
+    pub model: String,
+    /// Claude only: low, medium, high, xhigh or max. Empty = model default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiPreset {
+    pub id: String,
+    pub name: String,
+    pub prompt: String,
 }
 
 /// An SSH private key in the key manager. Only public information is stored
@@ -182,6 +241,9 @@ pub struct SavedSession {
     pub folder: Option<String>,
     pub connection: Connection,
     pub terminal: TerminalSettings,
+    /// AI provider id for this session; `None` uses the default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ai_provider: Option<String>,
 }
 
 impl Default for SavedSession {
@@ -195,6 +257,7 @@ impl Default for SavedSession {
                 cwd: None,
             },
             terminal: TerminalSettings::default(),
+            ai_provider: None,
         }
     }
 }

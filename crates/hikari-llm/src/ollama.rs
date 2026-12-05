@@ -1,0 +1,84 @@
+//! Ollama's native chat API (newline-delimited JSON stream).
+
+use serde_json::{json, Value};
+
+use crate::error::api_error;
+use crate::lines::for_each_line;
+use crate::{http_client, ChatMessage, LlmError, ProviderConfig, StreamEvent};
+
+pub(crate) fn request_body(cfg: &ProviderConfig, system: &str, messages: &[ChatMessage]) -> Value {
+    let mut msgs = vec![json!({ "role": "system", "content": system })];
+    msgs.extend(messages.iter().map(|m| json!({ "role": m.role, "content": m.content })));
+    let mut body = json!({ "model": cfg.model, "stream": true, "messages": msgs });
+    if let Some(n) = cfg.max_tokens {
+        body["options"] = json!({ "num_predict": n });
+    }
+    body
+}
+
+pub(crate) async fn chat(
+    cfg: &ProviderConfig,
+    system: &str,
+    messages: &[ChatMessage],
+    on_event: &mut (dyn FnMut(StreamEvent) + Send),
+) -> Result<(), LlmError> {
+    let resp = http_client()
+        .post(format!("{}/api/chat", cfg.base()))
+        .json(&request_body(cfg, system, messages))
+        .send()
+        .await
+        .map_err(|e| LlmError::Network(format!("{e}. Is Ollama running?")))?;
+    if !resp.status().is_success() {
+        return Err(api_error(resp).await);
+    }
+    on_event(StreamEvent::Model { model: cfg.model.clone() });
+
+    let mut thinking_sent = false;
+    let mut done = None;
+    for_each_line(resp, |line| {
+        if line.trim().is_empty() {
+            return Ok(true);
+        }
+        let v: Value = serde_json::from_str(line).map_err(|e| LlmError::Protocol(e.to_string()))?;
+        if let Some(err) = v["error"].as_str() {
+            return Err(LlmError::Api { status: 500, message: err.to_string() });
+        }
+        if !thinking_sent && v.pointer("/message/thinking").and_then(Value::as_str).is_some_and(|t| !t.is_empty()) {
+            thinking_sent = true;
+            on_event(StreamEvent::Thinking);
+        }
+        if let Some(t) = v.pointer("/message/content").and_then(Value::as_str) {
+            if !t.is_empty() {
+                on_event(StreamEvent::Text { text: t.to_string() });
+            }
+        }
+        if v["done"].as_bool() == Some(true) {
+            done = Some(StreamEvent::Done {
+                stop_reason: v["done_reason"].as_str().map(str::to_string),
+                input_tokens: v["prompt_eval_count"].as_u64(),
+                output_tokens: v["eval_count"].as_u64(),
+            });
+            return Ok(false);
+        }
+        Ok(true)
+    })
+    .await?;
+    on_event(done.unwrap_or(StreamEvent::Done { stop_reason: None, input_tokens: None, output_tokens: None }));
+    Ok(())
+}
+
+pub(crate) async fn list_models(cfg: &ProviderConfig) -> Result<Vec<String>, LlmError> {
+    let resp = http_client()
+        .get(format!("{}/api/tags", cfg.base()))
+        .send()
+        .await
+        .map_err(|e| LlmError::Network(format!("{e}. Is Ollama running?")))?;
+    if !resp.status().is_success() {
+        return Err(api_error(resp).await);
+    }
+    let v: Value = resp.json().await?;
+    Ok(v["models"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|m| m["name"].as_str().map(str::to_string)).collect())
+        .unwrap_or_default())
+}

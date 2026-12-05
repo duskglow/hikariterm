@@ -169,6 +169,7 @@ mod tests {
                     cwd: Some(r"C:\src".into()),
                 },
                 terminal: TerminalSettings::default(),
+                ai_provider: None,
             },
             SavedSession {
                 id: "s2".into(),
@@ -185,6 +186,7 @@ mod tests {
                     term: None,
                 },
                 terminal: TerminalSettings::default(),
+                ai_provider: None,
             }],
         };
         store.save_sessions(&tree).unwrap();

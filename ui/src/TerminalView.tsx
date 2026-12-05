@@ -11,6 +11,7 @@ import { api, type SessionEvent, type SessionInfo } from "./api";
 import type { TargetSpec } from "./config/ssh";
 import type { ResolvedTerminal } from "./config/types";
 import { isAppShortcut } from "./shortcuts";
+import { terminals, type TerminalHandle } from "./terminals";
 
 const isWindows = navigator.userAgent.includes("Windows");
 const FALLBACK_FONTS = '"Cascadia Mono", Consolas, "Courier New", monospace';
@@ -23,6 +24,8 @@ export type Launch = {
 } & ({ kind: "local"; profileId: string; cwd?: string } | { kind: "ssh"; target: TargetSpec; term?: string });
 
 export interface TerminalViewProps {
+  /** Workspace pane id, for the terminal registry. */
+  paneId: string;
   launch: Launch;
   settings: ResolvedTerminal;
   theme: ITheme;
@@ -37,6 +40,8 @@ export interface TerminalViewProps {
   onRestart: () => void;
   /** Current folder reported by the shell (OSC 7), as a path on that machine. */
   onCwd: (path: string) => void;
+  /** Called when the selection changes ("" when cleared). */
+  onSelection?: (text: string) => void;
 }
 
 /** A bare family name gets fallbacks; a full CSS list is used as is. */
@@ -114,6 +119,29 @@ export function TerminalView(props: TerminalViewProps) {
       // Falls back to the DOM renderer.
     }
     termRef.current = term;
+    const paneId = props.paneId;
+    const handle: TerminalHandle = {
+      selection: () => term.getSelection(),
+      paste: (text) => term.paste(text),
+      bracketedPaste: () => term.modes.bracketedPasteMode,
+      focus: () => term.focus(),
+      recentLines: (n) => {
+        const buf = term.buffer.active;
+        const end = buf.baseY + buf.cursorY;
+        // Read a little extra so a wrapped line at the start is complete.
+        const start = Math.max(0, end - n * 2);
+        const lines: string[] = [];
+        for (let i = start; i <= end; i++) {
+          const line = buf.getLine(i);
+          if (!line) continue;
+          const text = line.translateToString(true);
+          if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
+          else lines.push(text);
+        }
+        return lines.slice(-n);
+      },
+    };
+    terminals.set(paneId, handle);
     fitRef.current = fit;
     safeFit(fit);
 
@@ -200,6 +228,7 @@ export function TerminalView(props: TerminalViewProps) {
         if (sessionId !== null) void api.resizeSession(sessionId, cols, rows).catch(() => {});
       }),
       term.onSelectionChange(() => {
+        propsRef.current.onSelection?.(term.hasSelection() ? term.getSelection() : "");
         if (propsRef.current.settings.copy_on_select && term.hasSelection()) {
           void writeText(term.getSelection());
         }
@@ -285,6 +314,7 @@ export function TerminalView(props: TerminalViewProps) {
       if (sessionId !== null) void api.closeSession(sessionId).catch(() => {});
       term.dispose();
       termRef.current = null;
+      if (terminals.get(paneId) === handle) terminals.delete(paneId);
     };
     // Runs once per pane; launch options never change for a pane.
     // eslint-disable-next-line react-hooks/exhaustive-deps

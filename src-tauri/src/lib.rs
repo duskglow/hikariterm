@@ -1,3 +1,4 @@
+mod ai;
 mod commands;
 mod settings;
 mod sftp;
@@ -31,6 +32,7 @@ pub struct AppState {
     /// Open SFTP sessions, created on first use.
     pub sftp: Mutex<HashMap<SessionId, Arc<hikari_ssh::sftp::Sftp>>>,
     pub transfers: sftp::Transfers,
+    pub ai: ai::AiRequests,
 }
 
 impl AppState {
@@ -63,6 +65,7 @@ impl AppState {
             ssh_connections: Mutex::default(),
             sftp: Mutex::default(),
             transfers: sftp::Transfers::default(),
+            ai: ai::AiRequests::default(),
         }
     }
 }
@@ -109,6 +112,13 @@ pub fn run() {
             sftp::start_upload,
             sftp::start_download,
             sftp::cancel_transfer,
+            ai::ai_ask,
+            ai::ai_cancel,
+            ai::ai_list_models,
+            ai::ai_key_saved,
+            ai::ai_save_key,
+            ai::ai_forget_key,
+            ai::ai_redact_preview,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build HikariTerm");

@@ -15,6 +15,7 @@ export type ShortcutAction =
   | "focus-down"
   | "toggle-sidebar"
   | "toggle-files"
+  | "ask-ai"
   | "open-settings";
 
 export function matchShortcut(e: KeyboardEvent): ShortcutAction | null {
@@ -25,6 +26,7 @@ export function matchShortcut(e: KeyboardEvent): ShortcutAction | null {
     if (code === "KeyW") return "close-pane";
     if (code === "KeyB") return "toggle-sidebar";
     if (code === "KeyE") return "toggle-files";
+    if (code === "KeyA") return "ask-ai";
   }
   if (ctrl && !shift && !alt && code === "Comma") return "open-settings";
   if (alt && shift && !ctrl) {
@@ -59,5 +61,6 @@ export const SHORTCUT_HELP: [string, string][] = [
   ["Ctrl+Shift+C / Ctrl+Shift+V", "Copy / paste"],
   ["Ctrl+Shift+B", "Show or hide the sidebar"],
   ["Ctrl+Shift+E", "Show or hide the Files panel (SSH sessions)"],
+  ["Ctrl+Shift+A", "Ask the AI assistant about the selection (or open it)"],
   ["Ctrl+,", "Settings"],
 ];

@@ -28,6 +28,7 @@ import {
   AddRegular,
   ArrowSwapRegular,
   FolderRegular,
+  SparkleRegular,
   DismissRegular,
   PanelLeftRegular,
   SettingsRegular,
@@ -47,9 +48,12 @@ import type { Launch } from "./TerminalView";
 import { leafIds, type SplitDir } from "./panes";
 import { matchShortcut } from "./shortcuts";
 import { autoDirFor, useWorkspace, type PaneState, type TabState } from "./workspace";
-import { PaneArea } from "./components/PaneArea";
+import { AskAboutSelection, PaneArea } from "./components/PaneArea";
+import { AssistantPanel } from "./components/AssistantPanel";
+import { AssistantProvider, tidyOutput, useAssistant } from "./ai/assistant";
+import { terminals } from "./terminals";
 import { PromptHost } from "./components/PromptHost";
-import { SettingsPage } from "./components/SettingsPage";
+import { SettingsPage, type Section as SettingsSection } from "./components/SettingsPage";
 import { Sidebar, type OpenWhere } from "./components/Sidebar";
 
 const useStyles = makeStyles({
@@ -168,7 +172,9 @@ function Shell() {
     // its portal container (tooltips, menus), which would then cover the window.
     <FluentProvider theme={dark ? webDarkTheme : webLightTheme} style={{ height: "100%" }}>
       <TransfersProvider>
-        <Main />
+        <AssistantProvider>
+          <Main />
+        </AssistantProvider>
       </TransfersProvider>
       <PromptHost />
     </FluentProvider>
@@ -193,7 +199,10 @@ function Main() {
   const styles = useStyles();
   const settings = useSettings();
   const transfers = useTransfers();
-  const [filesOpen, setFilesOpen] = useState(false);
+  const assistant = useAssistant();
+  /** The right-hand dock shows the Files panel or the assistant. */
+  const [dock, setDock] = useState<"files" | "ai" | null>(null);
+  const filesOpen = dock === "files";
   const [filesWidth, setFilesWidth] = useState(loadFilesWidth);
   const [dropTarget, setDropTarget] = useState<DropTarget>(null);
   /** Folder shown in the Files panel per backend session id. */
@@ -203,11 +212,45 @@ function Main() {
   const ws = useWorkspace();
   const { tabs, panes, activeTab } = ws.state;
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>();
   const bodyRef = useRef<HTMLDivElement>(null);
 
   const active = tabs.find((t) => t.id === activeTab);
   const focusedPane = active ? panes[active.focused] : undefined;
   const sidebar = config.general.show_sidebar;
+
+  // ------------------------------------------------------ AI assistant
+  const askState = useRef({ panes, config, tree: settings.tree });
+  askState.current = { panes, config, tree: settings.tree };
+  const { setAttachment } = assistant;
+
+  /** Opens the assistant with the pane's selection (if any) and recent output. */
+  const askAbout = useCallback(
+    async (paneId: string) => {
+      setDock("ai");
+      const { panes, config } = askState.current;
+      const pane = panes[paneId];
+      const selection = terminals.get(paneId)?.selection() ?? "";
+      if (!pane || !selection.trim()) return;
+      const l = pane.launch;
+      let context: string | null = null;
+      const n = config.ai.context_lines;
+      if (n > 0) context = tidyOutput(terminals.get(paneId)?.recentLines(n) ?? []) || null;
+      const source =
+        l.kind === "ssh"
+          ? config.ai.include_hostname
+            ? `SSH session to ${l.target.user}@${l.target.host}`
+            : "an SSH session to a remote server"
+          : `local ${l.title} on Windows`;
+      const label = l.kind === "ssh" ? `${l.target.user}@${l.target.host}` : l.title;
+      setAttachment({ selection, context, source, label, paneId, savedSessionId: l.savedSessionId });
+    },
+    [setAttachment],
+  );
+
+  const sessionProvider = focusedPane?.launch.savedSessionId
+    ? settings.tree.sessions.find((s) => s.id === focusedPane.launch.savedSessionId)?.ai_provider
+    : undefined;
 
   // Open the default shell once settings are loaded.
   const started = useRef(false);
@@ -298,8 +341,14 @@ function Main() {
           toggleSidebar();
           break;
         case "toggle-files":
-          setFilesOpen((v) => !v);
+          setDock((d) => (d === "files" ? null : "files"));
           break;
+        case "ask-ai": {
+          const paneId = tab?.focused;
+          if (paneId && terminals.get(paneId)?.selection().trim()) void askAbout(paneId);
+          else setDock((d) => (d === "ai" ? null : "ai"));
+          break;
+        }
         case "open-settings":
           setShowSettings((v) => !v);
           break;
@@ -529,7 +578,15 @@ function Main() {
               size="small"
               icon={<FolderRegular />}
               disabled={!filesAvailable && !filesOpen}
-              onClick={() => setFilesOpen((v) => !v)}
+              onClick={() => setDock((d) => (d === "files" ? null : "files"))}
+            />
+          </Tooltip>
+          <Tooltip content="AI assistant (Ctrl+Shift+A)" relationship="label">
+            <Button
+              appearance={dock === "ai" ? "secondary" : "subtle"}
+              size="small"
+              icon={<SparkleRegular />}
+              onClick={() => setDock((d) => (d === "ai" ? null : "ai"))}
             />
           </Tooltip>
           <Tooltip content="Settings (Ctrl+,)" relationship="label">
@@ -575,11 +632,13 @@ function Main() {
               </div>
             )}
             <div ref={bodyRef} className={styles.body}>
-              <PaneArea
-                ws={ws}
-                visible={!showSettings}
-                drop={dropTarget?.kind === "pane" ? { paneId: dropTarget.paneId, label: dropLabel } : null}
-              />
+              <AskAboutSelection.Provider value={askAbout}>
+                <PaneArea
+                  ws={ws}
+                  visible={!showSettings}
+                  drop={dropTarget?.kind === "pane" ? { paneId: dropTarget.paneId, label: dropLabel } : null}
+                />
+              </AskAboutSelection.Provider>
               {tabs.length === 0 && !showSettings && ready && (
                 <div className={styles.empty}>
                   <Subtitle2>No open sessions</Subtitle2>
@@ -596,7 +655,16 @@ function Main() {
                   </div>
                 </div>
               )}
-              {showSettings && <SettingsPage onClose={() => setShowSettings(false)} />}
+              {showSettings && (
+                <SettingsPage
+                  key={settingsSection ?? "general"}
+                  initialSection={settingsSection}
+                  onClose={() => {
+                    setShowSettings(false);
+                    setSettingsSection(undefined);
+                  }}
+                />
+              )}
             </div>
             {transfers.panelOpen && <TransfersPanel />}
           </div>
@@ -613,8 +681,27 @@ function Main() {
                   // Not remembered; fine.
                 }
               }}
-              onClose={() => setFilesOpen(false)}
+              onClose={() => setDock(null)}
               onPathChange={(id, path) => filesPath.current.set(id, path)}
+            />
+          )}
+          {dock === "ai" && !showSettings && (
+            <AssistantPanel
+              width={filesWidth}
+              onResize={(w) => {
+                setFilesWidth(w);
+                try {
+                  localStorage.setItem(FILES_WIDTH_KEY, String(w));
+                } catch {
+                  // Not remembered; fine.
+                }
+              }}
+              onClose={() => setDock(null)}
+              sessionProvider={sessionProvider}
+              onOpenSettings={() => {
+                setSettingsSection("ai");
+                setShowSettings(true);
+              }}
             />
           )}
         </div>
