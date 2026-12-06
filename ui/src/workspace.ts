@@ -28,6 +28,8 @@ export interface PaneState {
   generation: number;
   /** Folder the shell last reported (OSC 7). */
   cwd?: string;
+  /** New output arrived while the pane was hidden. */
+  activity?: boolean;
 }
 
 export interface TabState {

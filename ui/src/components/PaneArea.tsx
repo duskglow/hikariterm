@@ -257,6 +257,7 @@ function PaneTerminal({
       onSize={(cols, rows) => ws.updatePane(id, { cols, rows })}
       onRestart={() => ws.restartPane(id)}
       onCwd={(cwd) => ws.updatePane(id, { cwd })}
+      onActivity={(activity) => ws.updatePane(id, { activity })}
     />
   );
 }

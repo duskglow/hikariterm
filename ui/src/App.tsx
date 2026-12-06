@@ -79,6 +79,13 @@ const useStyles = makeStyles({
   tabLabel: { display: "inline-flex", alignItems: "center", gap: "6px" },
   exited: { opacity: 0.55, fontStyle: "italic" },
   paneCount: { color: tokens.colorNeutralForeground3 },
+  activity: {
+    width: "7px",
+    height: "7px",
+    borderRadius: "50%",
+    flexShrink: 0,
+    backgroundColor: tokens.colorBrandForeground1,
+  },
   close: {
     display: "inline-flex",
     borderRadius: tokens.borderRadiusSmall,
@@ -467,6 +474,7 @@ function Main() {
             {tabs.map((t) => {
               const count = leafIds(t.root).length;
               const exited = leafIds(t.root).every((id) => panes[id]?.exited);
+              const activity = leafIds(t.root).some((id) => panes[id]?.activity);
               const title = tabTitle(t);
               return (
                 <Menu key={t.id} openOnContext positioning="below-start">
@@ -480,6 +488,14 @@ function Main() {
                       <span className={`${styles.tabLabel} ${exited ? styles.exited : ""}`}>
                         {title}
                         {count > 1 && <span className={styles.paneCount}>({count})</span>}
+                        {activity && (
+                          <span
+                            className={styles.activity}
+                            role="img"
+                            aria-label="New output"
+                            title="New output"
+                          />
+                        )}
                         <span
                           role="button"
                           aria-label={`Close ${title}`}

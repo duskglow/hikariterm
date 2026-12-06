@@ -42,7 +42,14 @@ export interface TerminalViewProps {
   onCwd: (path: string) => void;
   /** Called when the selection changes ("" when cleared). */
   onSelection?: (text: string) => void;
+  /** True when output arrives while the pane is hidden; false once it is shown again. */
+  onActivity?: (active: boolean) => void;
 }
+
+// Fluent UI's focus manager (Tabster) moves focus to the next control on Tab
+// before xterm sees the key. This tells it to leave Tab alone inside the
+// terminal so the shell gets it (completion and so on).
+const TABSTER_IGNORE_TAB = JSON.stringify({ focusable: { ignoreKeydown: { Tab: true } } });
 
 /** A bare family name gets fallbacks; a full CSS list is used as is. */
 function fontStack(family: string): string {
@@ -93,6 +100,8 @@ export function TerminalView(props: TerminalViewProps) {
   // Latest props for callbacks created once in the mount effect.
   const propsRef = useRef(props);
   propsRef.current = props;
+  // Whether this pane has reported unseen output.
+  const activityRef = useRef(false);
 
   // Create the terminal and start the shell once.
   useEffect(() => {
@@ -250,6 +259,10 @@ export function TerminalView(props: TerminalViewProps) {
       switch (ev.type) {
         case "data":
           term.write(ev.data);
+          if (!propsRef.current.visible && !activityRef.current) {
+            activityRef.current = true;
+            propsRef.current.onActivity?.(true);
+          }
           break;
         case "exit": {
           const code = ev.code !== null ? ` with code ${ev.code}` : "";
@@ -334,6 +347,10 @@ export function TerminalView(props: TerminalViewProps) {
   // Refit and focus when shown or focused.
   useEffect(() => {
     if (!props.visible) return;
+    if (activityRef.current) {
+      activityRef.current = false;
+      props.onActivity?.(false);
+    }
     const id = requestAnimationFrame(() => {
       if (fitRef.current) safeFit(fitRef.current);
       if (props.focused) termRef.current?.focus();
@@ -345,6 +362,7 @@ export function TerminalView(props: TerminalViewProps) {
     <div
       ref={wrapRef}
       className="terminal-pane"
+      data-tabster={TABSTER_IGNORE_TAB}
       style={{ padding: props.settings.padding, background: props.theme.background }}
     >
       <div ref={hostRef} className="terminal-host" />
