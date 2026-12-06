@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Button,
   Caption1,
@@ -80,13 +80,34 @@ const useStyles = makeStyles({
  */
 export function PromptHost() {
   const [queue, setQueue] = useState<PromptEvent[]>([]);
+  // What had focus (usually the terminal) before the first prompt opened.
+  // The dialogs are unmounted rather than closed, so Fluent doesn't restore
+  // focus by itself and it would otherwise end up on the page body.
+  const returnFocus = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    const unlisten = listen<PromptEvent>("ssh-prompt", (e) => setQueue((q) => [...q, e.payload]));
+    const unlisten = listen<PromptEvent>("ssh-prompt", (e) => {
+      if (!returnFocus.current && document.activeElement instanceof HTMLElement) {
+        returnFocus.current = document.activeElement;
+      }
+      setQueue((q) => [...q, e.payload]);
+    });
     return () => {
       void unlisten.then((f) => f());
     };
   }, []);
+
+  useEffect(() => {
+    if (queue.length > 0 || !returnFocus.current) return;
+    const el = returnFocus.current;
+    returnFocus.current = null;
+    // After the dialog has gone, and only if nothing else took focus meanwhile.
+    const id = requestAnimationFrame(() => {
+      const idle = !document.activeElement || document.activeElement === document.body;
+      if (idle && el.isConnected) el.focus();
+    });
+    return () => cancelAnimationFrame(id);
+  }, [queue.length]);
 
   const current = queue[0];
   if (!current) return null;
