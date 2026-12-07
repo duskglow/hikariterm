@@ -313,6 +313,10 @@ code {
 .downloads span {
   color: var(--muted);
   font-size: 0.95rem;
+}
+
+/* The last line of text takes up the slack, so the buttons line up. */
+.downloads span:last-of-type {
   flex-grow: 1;
 }
 
