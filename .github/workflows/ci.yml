@@ -33,12 +33,17 @@ jobs:
           node-version: 22
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
       - uses: Swatinem/rust-cache@v2
 
       - run: pnpm install --frozen-lockfile
 
       - name: Check UI formatting
         run: pnpm --dir ui exec prettier --check src
+
+      - name: Check Rust formatting
+        run: cargo fmt --all --check
 
       # Type-checks the UI and produces ui/dist, which the Tauri crate embeds.
       - name: Build UI

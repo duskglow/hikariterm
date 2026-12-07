@@ -20,7 +20,8 @@ also need the Visual Studio 2022 Build Tools with "Desktop development with C++"
 pnpm install
 pnpm dev                                   # run the app with hot reload
 pnpm test                                  # Rust and UI tests
-pnpm --dir ui exec prettier --check src    # UI formatting, checked by CI
+cargo fmt --all                            # Rust formatting, checked by CI
+pnpm --dir ui exec prettier --write src    # UI formatting, checked by CI
 cargo run -p hikari-ssh --example dev_server   # local SSH/SFTP server for testing
 ```
 

@@ -61,16 +61,14 @@ docs/RELEASING.md      installers, updater keys, signing, cutting a release
 pnpm install
 pnpm dev                                        # app with hot reload
 pnpm test                                       # cargo test --workspace + vitest
-pnpm --dir ui exec prettier --check src         # UI formatting (CI fails on it)
+cargo fmt --all                                 # Rust formatting (CI checks it)
+pnpm --dir ui exec prettier --write src         # UI formatting (CI checks it)
 pnpm --dir ui exec tsc --noEmit -p .            # UI type check
 cargo run -p hikari-ssh --example dev_server    # SSH/SFTP on 127.0.0.1:2222: test/test, mfa/test+123456
 cargo run -p hikari-llm --example ask -- ollama <model> "question"
 pnpm build                                      # release installers into target/release/bundle
 pnpm set-version X.Y.Z                          # Cargo.toml, tauri.conf.json, ui/package.json
 ```
-
-Rust isn't rustfmt-formatted yet, and CI doesn't check it. Match the surrounding style and
-don't reformat files you aren't otherwise changing.
 
 To drive the real app window (screenshots, typing, clicking), start it with
 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9223` and talk CDP to
@@ -115,4 +113,3 @@ Open items, roughly by value:
 2. A serial-port transport (a new `Transport` implementation plus a connection form).
 3. X11 forwarding over SSH.
 4. Code signing for the Windows installers (the hooks exist; there is no certificate yet).
-5. Bring the Rust code under `cargo fmt` (one formatting-only commit) and add the check to CI.
