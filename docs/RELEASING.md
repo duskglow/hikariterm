@@ -73,12 +73,18 @@ Make the key pair once, on your own machine:
 pnpm tauri signer generate -w ~/.tauri/hikariterm.key
 ```
 
-Keep the private key and its password somewhere safe (a password manager).
-If you lose them, existing installs can't be updated to builds signed with a
-new key; users would have to download a new installer by hand.
+Keep the private key and its password in two places, such as a password manager
+and an offline copy. The GitHub secret is not a backup: GitHub never shows it
+again. If you lose the key, existing installs can't be updated to builds signed
+with a new key; users would have to download a new installer by hand.
 
-Without `UPDATER_PUBKEY` the release still builds; it just has no updater,
-and Settings says so.
+A tagged release fails at "Write release config" if the public key variable or
+either signing secret is missing, so a release can't ship without its updater by
+accident. A manual run (workflow_dispatch) without them still builds, with no
+updater, for testing.
+
+To change keys later, ship one release signed with the old key that carries the
+new public key, then sign everything after it with the new key.
 
 Notes:
 

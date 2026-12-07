@@ -72,6 +72,9 @@ jobs:
           UPDATER_ENDPOINT: ${{ vars.UPDATER_ENDPOINT }}
           WINDOWS_SIGN_COMMAND: ${{ vars.WINDOWS_SIGN_COMMAND }}
           WINDOWS_TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL }}
+          # Tagged releases must ship the updater; manual test runs may skip it.
+          REQUIRE_UPDATER: ${{ github.ref_type == 'tag' }}
+          HAS_UPDATER_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
         run: node scripts/ci-config.mjs "$RUNNER_TEMP/ci.conf.json"
 
       - uses: tauri-apps/tauri-action@v0

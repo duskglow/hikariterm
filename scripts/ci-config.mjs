@@ -12,6 +12,10 @@
 //   WINDOWS_TIMESTAMP_URL   timestamp server for that certificate
 //   WINDOWS_SIGN_COMMAND    a custom signing command instead (for example Azure
 //                           Trusted Signing); %1 is the file to sign
+//   REQUIRE_UPDATER         "true" for tagged releases: fail instead of building
+//                           without the updater
+//   HAS_UPDATER_PRIVATE_KEY "true" when the signing secrets are set (the secrets
+//                           themselves never reach this script)
 //
 // Usage: node scripts/ci-config.mjs <output.json>
 import { writeFileSync } from "node:fs";
@@ -27,6 +31,19 @@ const config = { bundle: { windows: {} }, plugins: {} };
 const notes = [];
 
 const pubkey = env("UPDATER_PUBKEY");
+if (env("REQUIRE_UPDATER") === "true") {
+  // A release without the updater would leave everyone who installs it unable
+  // to auto-update, so refuse rather than build one by accident.
+  const missing = [];
+  if (!pubkey) missing.push("the UPDATER_PUBKEY variable");
+  if (env("HAS_UPDATER_PRIVATE_KEY") !== "true") {
+    missing.push("the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD secrets");
+  }
+  if (missing.length) {
+    console.error(`Release builds need ${missing.join(" and ")} (see docs/RELEASING.md).`);
+    process.exit(1);
+  }
+}
 if (pubkey) {
   const repo = env("GITHUB_REPOSITORY");
   const endpoint =
