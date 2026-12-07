@@ -87,7 +87,12 @@ impl SessionManager {
     /// First half of opening a session whose transport is created
     /// asynchronously (SSH): returns the sink to hand to the transport.
     /// Complete with [`SessionManager::finish`].
-    pub fn prepare(&self, title: impl Into<String>, scrollback_lines: usize, ui_sink: EventSink) -> PendingSession {
+    pub fn prepare(
+        &self,
+        title: impl Into<String>,
+        scrollback_lines: usize,
+        ui_sink: EventSink,
+    ) -> PendingSession {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let scrollback = Arc::new(Mutex::new(Scrollback::new(scrollback_lines)));
         let alive = Arc::new(AtomicBool::new(true));

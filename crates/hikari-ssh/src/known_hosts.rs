@@ -29,7 +29,10 @@ pub fn check(own: &Path, extra: Option<&Path>, host: &str, port: u16, key: &Publ
     match check_known_hosts_path(host, port, key, own) {
         Ok(true) => return Verdict::Trusted,
         Err(russh::keys::Error::KeyChanged { line }) => {
-            return Verdict::Changed { file: own.to_path_buf(), line };
+            return Verdict::Changed {
+                file: own.to_path_buf(),
+                line,
+            };
         }
         _ => {}
     }
@@ -37,7 +40,10 @@ pub fn check(own: &Path, extra: Option<&Path>, host: &str, port: u16, key: &Publ
         match check_known_hosts_path(host, port, key, extra) {
             Ok(true) => return Verdict::Trusted,
             Err(russh::keys::Error::KeyChanged { line }) => {
-                return Verdict::Changed { file: extra.to_path_buf(), line };
+                return Verdict::Changed {
+                    file: extra.to_path_buf(),
+                    line,
+                };
             }
             _ => {}
         }
@@ -66,7 +72,12 @@ fn host_pattern(host: &str, port: u16) -> String {
 
 /// Removes entries for `host:port` from HikariTerm's file, optionally only
 /// those of one key algorithm. Returns how many lines were removed.
-pub fn remove(own: &Path, host: &str, port: u16, algorithm: Option<&str>) -> std::io::Result<usize> {
+pub fn remove(
+    own: &Path,
+    host: &str,
+    port: u16,
+    algorithm: Option<&str>,
+) -> std::io::Result<usize> {
     let text = match fs::read_to_string(own) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
@@ -81,7 +92,8 @@ pub fn remove(own: &Path, host: &str, port: u16, algorithm: Option<&str>) -> std
             let (Some(hosts), Some(alg)) = (parts.next(), parts.next()) else {
                 return true;
             };
-            let matches = hosts.split(',').any(|h| h == pattern) && algorithm.is_none_or(|a| a == alg);
+            let matches =
+                hosts.split(',').any(|h| h == pattern) && algorithm.is_none_or(|a| a == alg);
             if matches {
                 removed += 1;
             }
@@ -154,7 +166,10 @@ mod tests {
         assert_eq!(check(&own, None, "h", 2222, ka), Verdict::Unknown);
         remember(&own, "h", 2222, ka).unwrap();
         assert_eq!(check(&own, None, "h", 2222, ka), Verdict::Trusted);
-        assert!(matches!(check(&own, None, "h", 2222, kb), Verdict::Changed { .. }));
+        assert!(matches!(
+            check(&own, None, "h", 2222, kb),
+            Verdict::Changed { .. }
+        ));
         // Another port is a different host.
         assert_eq!(check(&own, None, "h", 22, ka), Verdict::Unknown);
 

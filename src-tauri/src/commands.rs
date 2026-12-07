@@ -97,7 +97,12 @@ pub fn write_session(state: State<'_, AppState>, id: SessionId, data: String) ->
 }
 
 #[tauri::command]
-pub fn resize_session(state: State<'_, AppState>, id: SessionId, cols: u16, rows: u16) -> CmdResult<()> {
+pub fn resize_session(
+    state: State<'_, AppState>,
+    id: SessionId,
+    cols: u16,
+    rows: u16,
+) -> CmdResult<()> {
     let session = state.sessions.get(id).map_err(err)?;
     session.transport.resize(cols, rows).map_err(err)
 }
@@ -112,7 +117,11 @@ pub fn close_session(state: State<'_, AppState>, id: SessionId) -> CmdResult<()>
 /// Last `lines` lines of plain-text scrollback. Used by the AI assistant and
 /// for debugging; the MCP server will read the same buffer.
 #[tauri::command]
-pub fn session_tail(state: State<'_, AppState>, id: SessionId, lines: usize) -> CmdResult<Vec<String>> {
+pub fn session_tail(
+    state: State<'_, AppState>,
+    id: SessionId,
+    lines: usize,
+) -> CmdResult<Vec<String>> {
     let session = state.sessions.get(id).map_err(err)?;
     let tail = session.scrollback.lock().tail(lines);
     Ok(tail)

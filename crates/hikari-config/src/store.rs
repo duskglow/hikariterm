@@ -39,7 +39,9 @@ pub struct ConfigStore {
 impl ConfigStore {
     /// Store in the platform config directory.
     pub fn platform() -> Result<Self, StoreError> {
-        let dir = dirs::config_dir().ok_or(StoreError::NoConfigDir)?.join("hikariterm");
+        let dir = dirs::config_dir()
+            .ok_or(StoreError::NoConfigDir)?
+            .join("hikariterm");
         Ok(Self::at(dir))
     }
 
@@ -73,7 +75,9 @@ impl ConfigStore {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return T::default(),
             Err(e) => {
-                report.warnings.push(format!("Could not read {}: {e}", path.display()));
+                report
+                    .warnings
+                    .push(format!("Could not read {}: {e}", path.display()));
                 return T::default();
             }
         };
@@ -148,7 +152,10 @@ mod tests {
 
         let text = fs::read_to_string(dir.path().join("config.toml")).unwrap();
         assert!(text.contains("font_size = 15.0"));
-        assert!(!text.contains("cursor_style"), "unset fields must not be written:\n{text}");
+        assert!(
+            !text.contains("cursor_style"),
+            "unset fields must not be written:\n{text}"
+        );
 
         let tree = SessionTree {
             folders: vec![Folder {
@@ -160,34 +167,36 @@ mod tests {
                     ..Default::default()
                 },
             }],
-            sessions: vec![SavedSession {
-                id: "s1".into(),
-                name: "Build shell".into(),
-                folder: Some("f1".into()),
-                connection: Connection::Local {
-                    profile: "pwsh".into(),
-                    cwd: Some(r"C:\src".into()),
+            sessions: vec![
+                SavedSession {
+                    id: "s1".into(),
+                    name: "Build shell".into(),
+                    folder: Some("f1".into()),
+                    connection: Connection::Local {
+                        profile: "pwsh".into(),
+                        cwd: Some(r"C:\src".into()),
+                    },
+                    terminal: TerminalSettings::default(),
+                    ai_provider: None,
                 },
-                terminal: TerminalSettings::default(),
-                ai_provider: None,
-            },
-            SavedSession {
-                id: "s2".into(),
-                name: "web".into(),
-                folder: None,
-                connection: Connection::Ssh {
-                    host: "web.example".into(),
-                    port: 2222,
-                    user: "admin".into(),
-                    key: Some("k1".into()),
-                    agent: true,
-                    jump: Some("s3".into()),
-                    keepalive: 30,
-                    term: None,
+                SavedSession {
+                    id: "s2".into(),
+                    name: "web".into(),
+                    folder: None,
+                    connection: Connection::Ssh {
+                        host: "web.example".into(),
+                        port: 2222,
+                        user: "admin".into(),
+                        key: Some("k1".into()),
+                        agent: true,
+                        jump: Some("s3".into()),
+                        keepalive: 30,
+                        term: None,
+                    },
+                    terminal: TerminalSettings::default(),
+                    ai_provider: None,
                 },
-                terminal: TerminalSettings::default(),
-                ai_provider: None,
-            }],
+            ],
         };
         store.save_sessions(&tree).unwrap();
 
@@ -198,7 +207,12 @@ mod tests {
         .unwrap();
         assert!(matches!(
             minimal.sessions[0].connection,
-            Connection::Ssh { port: 22, agent: true, keepalive: 30, .. }
+            Connection::Ssh {
+                port: 22,
+                agent: true,
+                keepalive: 30,
+                ..
+            }
         ));
 
         let mut report = LoadReport::default();
@@ -218,7 +232,13 @@ mod tests {
         assert!(!dir.path().join("config.toml").exists());
         let backups = fs::read_dir(dir.path())
             .unwrap()
-            .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("config.toml.bak-"))
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("config.toml.bak-")
+            })
             .count();
         assert_eq!(backups, 1);
     }

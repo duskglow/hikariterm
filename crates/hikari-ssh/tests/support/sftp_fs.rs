@@ -85,7 +85,11 @@ impl russh_sftp::server::Handler for FsSftp {
         StatusCode::OpUnsupported
     }
 
-    async fn init(&mut self, _version: u32, _ext: HashMap<String, String>) -> Result<Version, Self::Error> {
+    async fn init(
+        &mut self,
+        _version: u32,
+        _ext: HashMap<String, String>,
+    ) -> Result<Version, Self::Error> {
         Ok(Version::new())
     }
 
@@ -96,22 +100,41 @@ impl russh_sftp::server::Handler for FsSftp {
         })
     }
 
-    async fn open(&mut self, id: u32, filename: String, pflags: OpenFlags, _attrs: FileAttributes) -> Result<Handle, Self::Error> {
+    async fn open(
+        &mut self,
+        id: u32,
+        filename: String,
+        pflags: OpenFlags,
+        _attrs: FileAttributes,
+    ) -> Result<Handle, Self::Error> {
         let opts: fs::OpenOptions = pflags.into();
         let file = opts.open(self.local(&filename)).map_err(code)?;
         let h = self.handle();
         self.files.insert(h.clone(), file);
-        Ok(Handle { id, handle: h.into() })
+        Ok(Handle {
+            id,
+            handle: h.into(),
+        })
     }
 
-    async fn close(&mut self, id: u32, handle: russh_sftp::protocol::SftpHandle) -> Result<Status, Self::Error> {
+    async fn close(
+        &mut self,
+        id: u32,
+        handle: russh_sftp::protocol::SftpHandle,
+    ) -> Result<Status, Self::Error> {
         let key = String::from_utf8_lossy(handle.as_bytes()).into_owned();
         self.files.remove(&key);
         self.dirs.remove(&key);
         Ok(ok(id))
     }
 
-    async fn read(&mut self, id: u32, handle: russh_sftp::protocol::SftpHandle, offset: u64, len: u32) -> Result<Data, Self::Error> {
+    async fn read(
+        &mut self,
+        id: u32,
+        handle: russh_sftp::protocol::SftpHandle,
+        offset: u64,
+        len: u32,
+    ) -> Result<Data, Self::Error> {
         let key = String::from_utf8_lossy(handle.as_bytes()).into_owned();
         let file = self.files.get_mut(&key).ok_or(StatusCode::Failure)?;
         file.seek(SeekFrom::Start(offset)).map_err(code)?;
@@ -124,7 +147,13 @@ impl russh_sftp::server::Handler for FsSftp {
         Ok(Data { id, data: buf })
     }
 
-    async fn write(&mut self, id: u32, handle: russh_sftp::protocol::SftpHandle, offset: u64, data: Vec<u8>) -> Result<Status, Self::Error> {
+    async fn write(
+        &mut self,
+        id: u32,
+        handle: russh_sftp::protocol::SftpHandle,
+        offset: u64,
+        data: Vec<u8>,
+    ) -> Result<Status, Self::Error> {
         let key = String::from_utf8_lossy(handle.as_bytes()).into_owned();
         let file = self.files.get_mut(&key).ok_or(StatusCode::Failure)?;
         file.seek(SeekFrom::Start(offset)).map_err(code)?;
@@ -134,26 +163,49 @@ impl russh_sftp::server::Handler for FsSftp {
 
     async fn stat(&mut self, id: u32, path: String) -> Result<Attrs, Self::Error> {
         let meta = fs::metadata(self.local(&path)).map_err(code)?;
-        Ok(Attrs { id, attrs: FileAttributes::from(&meta) })
+        Ok(Attrs {
+            id,
+            attrs: FileAttributes::from(&meta),
+        })
     }
 
     async fn lstat(&mut self, id: u32, path: String) -> Result<Attrs, Self::Error> {
         let meta = fs::symlink_metadata(self.local(&path)).map_err(code)?;
-        Ok(Attrs { id, attrs: FileAttributes::from(&meta) })
+        Ok(Attrs {
+            id,
+            attrs: FileAttributes::from(&meta),
+        })
     }
 
-    async fn fstat(&mut self, id: u32, handle: russh_sftp::protocol::SftpHandle) -> Result<Attrs, Self::Error> {
+    async fn fstat(
+        &mut self,
+        id: u32,
+        handle: russh_sftp::protocol::SftpHandle,
+    ) -> Result<Attrs, Self::Error> {
         let key = String::from_utf8_lossy(handle.as_bytes()).into_owned();
         let file = self.files.get(&key).ok_or(StatusCode::Failure)?;
         let meta = file.metadata().map_err(code)?;
-        Ok(Attrs { id, attrs: FileAttributes::from(&meta) })
+        Ok(Attrs {
+            id,
+            attrs: FileAttributes::from(&meta),
+        })
     }
 
-    async fn setstat(&mut self, id: u32, _path: String, _attrs: FileAttributes) -> Result<Status, Self::Error> {
+    async fn setstat(
+        &mut self,
+        id: u32,
+        _path: String,
+        _attrs: FileAttributes,
+    ) -> Result<Status, Self::Error> {
         Ok(ok(id))
     }
 
-    async fn fsetstat(&mut self, id: u32, _h: russh_sftp::protocol::SftpHandle, _attrs: FileAttributes) -> Result<Status, Self::Error> {
+    async fn fsetstat(
+        &mut self,
+        id: u32,
+        _h: russh_sftp::protocol::SftpHandle,
+        _attrs: FileAttributes,
+    ) -> Result<Status, Self::Error> {
         Ok(ok(id))
     }
 
@@ -162,22 +214,40 @@ impl russh_sftp::server::Handler for FsSftp {
         for e in fs::read_dir(self.local(&path)).map_err(code)? {
             let e = e.map_err(code)?;
             let meta = e.metadata().map_err(code)?;
-            entries.push(File::new(e.file_name().to_string_lossy().into_owned(), FileAttributes::from(&meta)));
+            entries.push(File::new(
+                e.file_name().to_string_lossy().into_owned(),
+                FileAttributes::from(&meta),
+            ));
         }
         let h = self.handle();
         self.dirs.insert(h.clone(), Some(entries));
-        Ok(Handle { id, handle: h.into() })
+        Ok(Handle {
+            id,
+            handle: h.into(),
+        })
     }
 
-    async fn readdir(&mut self, id: u32, handle: russh_sftp::protocol::SftpHandle) -> Result<Name, Self::Error> {
+    async fn readdir(
+        &mut self,
+        id: u32,
+        handle: russh_sftp::protocol::SftpHandle,
+    ) -> Result<Name, Self::Error> {
         let key = String::from_utf8_lossy(handle.as_bytes()).into_owned();
         match self.dirs.get_mut(&key) {
-            Some(entries @ Some(_)) => Ok(Name { id, files: entries.take().unwrap_or_default() }),
+            Some(entries @ Some(_)) => Ok(Name {
+                id,
+                files: entries.take().unwrap_or_default(),
+            }),
             _ => Err(StatusCode::Eof),
         }
     }
 
-    async fn mkdir(&mut self, id: u32, path: String, _attrs: FileAttributes) -> Result<Status, Self::Error> {
+    async fn mkdir(
+        &mut self,
+        id: u32,
+        path: String,
+        _attrs: FileAttributes,
+    ) -> Result<Status, Self::Error> {
         fs::create_dir(self.local(&path)).map_err(code)?;
         Ok(ok(id))
     }
@@ -192,7 +262,12 @@ impl russh_sftp::server::Handler for FsSftp {
         Ok(ok(id))
     }
 
-    async fn rename(&mut self, id: u32, oldpath: String, newpath: String) -> Result<Status, Self::Error> {
+    async fn rename(
+        &mut self,
+        id: u32,
+        oldpath: String,
+        newpath: String,
+    ) -> Result<Status, Self::Error> {
         fs::rename(self.local(&oldpath), self.local(&newpath)).map_err(code)?;
         Ok(ok(id))
     }

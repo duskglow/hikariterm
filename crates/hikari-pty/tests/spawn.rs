@@ -7,7 +7,10 @@ use hikari_pty::{PtyTransport, ShellProfile};
 
 fn echo_profile() -> ShellProfile {
     let (command, args) = if cfg!(windows) {
-        ("cmd.exe", vec!["/c".to_string(), "echo hikari-ok".to_string()])
+        (
+            "cmd.exe",
+            vec!["/c".to_string(), "echo hikari-ok".to_string()],
+        )
     } else {
         ("sh", vec!["-c".to_string(), "echo hikari-ok".to_string()])
     };

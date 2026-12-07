@@ -52,20 +52,32 @@ impl std::fmt::Display for LoadError {
     }
 }
 
-pub fn generate(kind: KeyType, comment: &str, passphrase: Option<&str>) -> Result<PrivateKey, SshError> {
+pub fn generate(
+    kind: KeyType,
+    comment: &str,
+    passphrase: Option<&str>,
+) -> Result<PrivateKey, SshError> {
     let mut rng = rand::rng();
     let mut key = match kind {
         KeyType::Ed25519 => PrivateKey::random(&mut rng, Algorithm::Ed25519),
-        KeyType::EcdsaP256 => PrivateKey::random(&mut rng, Algorithm::Ecdsa { curve: EcdsaCurve::NistP256 }),
+        KeyType::EcdsaP256 => PrivateKey::random(
+            &mut rng,
+            Algorithm::Ecdsa {
+                curve: EcdsaCurve::NistP256,
+            },
+        ),
         KeyType::Rsa3072 | KeyType::Rsa4096 => {
             let bits = if kind == KeyType::Rsa3072 { 3072 } else { 4096 };
-            RsaKeypair::random(&mut rng, bits).and_then(|k| PrivateKey::new(KeypairData::from(k), comment))
+            RsaKeypair::random(&mut rng, bits)
+                .and_then(|k| PrivateKey::new(KeypairData::from(k), comment))
         }
     }
     .map_err(|e| SshError::Key(e.to_string()))?;
     key.set_comment(comment);
     match passphrase.filter(|p| !p.is_empty()) {
-        Some(p) => key.encrypt(&mut rng, p).map_err(|e| SshError::Key(e.to_string())),
+        Some(p) => key
+            .encrypt(&mut rng, p)
+            .map_err(|e| SshError::Key(e.to_string())),
         None => Ok(key),
     }
 }
@@ -111,7 +123,8 @@ pub fn write_key(path: &Path, key: &PrivateKey) -> Result<(), SshError> {
 /// keys keep the public half unencrypted; PuTTY and PEM keys need the
 /// passphrase to show anything.
 pub fn inspect_file(path: &Path, passphrase: Option<&str>) -> Result<KeyInfo, LoadError> {
-    let text = fs::read_to_string(path).map_err(|e| LoadError::Other(format!("{}: {e}", path.display())))?;
+    let text = fs::read_to_string(path)
+        .map_err(|e| LoadError::Other(format!("{}: {e}", path.display())))?;
     if let Ok(key) = PrivateKey::from_openssh(&text) {
         return Ok(info(&key));
     }
@@ -122,7 +135,8 @@ pub fn inspect_file(path: &Path, passphrase: Option<&str>) -> Result<KeyInfo, Lo
 
 /// Loads a key ready for signing.
 pub fn load(path: &Path, passphrase: Option<&str>) -> Result<PrivateKey, LoadError> {
-    let text = fs::read_to_string(path).map_err(|e| LoadError::Other(format!("{}: {e}", path.display())))?;
+    let text = fs::read_to_string(path)
+        .map_err(|e| LoadError::Other(format!("{}: {e}", path.display())))?;
     decode(&text, passphrase)
 }
 
@@ -140,14 +154,21 @@ fn decode(text: &str, passphrase: Option<&str>) -> Result<PrivateKey, LoadError>
 fn looks_encrypted(text: &str) -> bool {
     text.contains("ENCRYPTED")
         || text.contains("Encryption: aes")
-        || PrivateKey::from_openssh(text).map(|k| k.is_encrypted()).unwrap_or(false)
+        || PrivateKey::from_openssh(text)
+            .map(|k| k.is_encrypted())
+            .unwrap_or(false)
 }
 
 /// Copies a key into HikariTerm's key directory. OpenSSH keys are copied
 /// byte for byte; PuTTY and PEM keys are converted to OpenSSH format and
 /// re-encrypted with the same passphrase.
-pub fn import_copy(src: &Path, dest: &Path, passphrase: Option<&str>) -> Result<KeyInfo, LoadError> {
-    let text = fs::read_to_string(src).map_err(|e| LoadError::Other(format!("{}: {e}", src.display())))?;
+pub fn import_copy(
+    src: &Path,
+    dest: &Path,
+    passphrase: Option<&str>,
+) -> Result<KeyInfo, LoadError> {
+    let text =
+        fs::read_to_string(src).map_err(|e| LoadError::Other(format!("{}: {e}", src.display())))?;
     let key = match PrivateKey::from_openssh(&text) {
         Ok(k) => k,
         Err(_) => {
@@ -190,7 +211,9 @@ mod tests {
             assert!(!i.encrypted);
             assert_eq!(i.comment, "test@hikari");
             assert!(i.fingerprint.starts_with("SHA256:"));
-            assert!(fs::read_to_string(path.with_extension("pub")).unwrap().starts_with(&i.algorithm));
+            assert!(fs::read_to_string(path.with_extension("pub"))
+                .unwrap()
+                .starts_with(&i.algorithm));
             assert!(load(&path, None).is_ok());
         }
     }
@@ -206,9 +229,15 @@ mod tests {
         let i = inspect_file(&path, None).unwrap();
         assert!(i.encrypted);
         assert!(matches!(load(&path, None), Err(LoadError::NeedsPassphrase)));
-        assert!(matches!(load(&path, Some("wrong")), Err(LoadError::NeedsPassphrase)));
+        assert!(matches!(
+            load(&path, Some("wrong")),
+            Err(LoadError::NeedsPassphrase)
+        ));
         let loaded = load(&path, Some("correct horse")).unwrap();
-        assert_eq!(loaded.public_key().fingerprint(HashAlg::Sha256).to_string(), i.fingerprint);
+        assert_eq!(
+            loaded.public_key().fingerprint(HashAlg::Sha256).to_string(),
+            i.fingerprint
+        );
     }
 
     #[test]

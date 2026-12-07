@@ -13,8 +13,8 @@ use hikari_core::{SessionInfo, TransportEvent};
 use hikari_ssh::keys::{self, KeyInfo, KeyType, LoadError};
 use hikari_ssh::known_hosts::{self, KnownHost};
 use hikari_ssh::{
-    secrets, ConnectContext, HostKeyDecision, HostKeyPrompt, KeyboardPrompt, Prompter, SecretAnswer, SecretPrompt,
-    SshTarget, SshTransport, TerminalRequest,
+    secrets, ConnectContext, HostKeyDecision, HostKeyPrompt, KeyboardPrompt, Prompter,
+    SecretAnswer, SecretPrompt, SshTarget, SshTransport, TerminalRequest,
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -55,7 +55,8 @@ pub struct PromptBroker {
 
 impl PromptBroker {
     async fn ask(&self, app: &AppHandle, request: PromptRequest) -> Option<serde_json::Value> {
-        self.ask_ui(app, "ssh-prompt", request, PROMPT_TIMEOUT).await
+        self.ask_ui(app, "ssh-prompt", request, PROMPT_TIMEOUT)
+            .await
     }
 
     /// Sends `{ id, request }` to the UI as `event` and waits for the UI to
@@ -167,11 +168,12 @@ fn resolve(state: &AppState, spec: &TargetSpec, depth: usize) -> CmdResult<SshTa
     let key_path = match &spec.key_id {
         Some(id) => {
             let config = state.config.lock();
-            let key = config
-                .keys
-                .iter()
-                .find(|k| &k.id == id)
-                .ok_or_else(|| format!("the SSH key for {} is no longer in the key manager", spec.label))?;
+            let key = config.keys.iter().find(|k| &k.id == id).ok_or_else(|| {
+                format!(
+                    "the SSH key for {} is no longer in the key manager",
+                    spec.label
+                )
+            })?;
             Some(PathBuf::from(&key.path))
         }
         None => None,
@@ -222,19 +224,32 @@ pub async fn open_ssh_session(
     on_event: Channel<SessionEvent>,
 ) -> CmdResult<SessionInfo> {
     let target = resolve(&state, &request.target, 0)?;
-    let pending = state
-        .sessions
-        .prepare(request.title, request.scrollback.unwrap_or(10_000), channel_sink(on_event));
+    let pending = state.sessions.prepare(
+        request.title,
+        request.scrollback.unwrap_or(10_000),
+        channel_sink(on_event),
+    );
 
     let status_sink = pending.sink.clone();
     let prompter = Arc::new(AppPrompter {
         app: app.clone(),
-        status: Box::new(move |m| status_sink(TransportEvent::Data(format!("\x1b[2m{m}\x1b[0m\r\n").into_bytes()))),
+        status: Box::new(move |m| {
+            status_sink(TransportEvent::Data(
+                format!("\x1b[2m{m}\x1b[0m\r\n").into_bytes(),
+            ))
+        }),
     });
-    let conn = Arc::new(hikari_ssh::connect(&target, &context(&state, prompter)).await.map_err(err)?);
+    let conn = Arc::new(
+        hikari_ssh::connect(&target, &context(&state, prompter))
+            .await
+            .map_err(err)?,
+    );
 
     let term_request = TerminalRequest {
-        term: request.term.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "xterm-256color".into()),
+        term: request
+            .term
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| "xterm-256color".into()),
         cols: request.cols,
         rows: request.rows,
         env: vec![
@@ -279,11 +294,19 @@ pub struct GenerateKeyRequest {
 /// Creates a key in HikariTerm's key folder. The caller adds the returned
 /// entry to `config.keys`.
 #[tauri::command]
-pub async fn generate_key(state: State<'_, AppState>, request: GenerateKeyRequest) -> CmdResult<SshKey> {
+pub async fn generate_key(
+    state: State<'_, AppState>,
+    request: GenerateKeyRequest,
+) -> CmdResult<SshKey> {
     let id = new_id();
     let path = keys::managed_path(&state.data_dir.join("keys"), &id);
     let passphrase = request.passphrase.clone().filter(|p| !p.is_empty());
-    let (kind, comment, p, write_path) = (request.key_type, request.comment.clone(), passphrase.clone(), path.clone());
+    let (kind, comment, p, write_path) = (
+        request.key_type,
+        request.comment.clone(),
+        passphrase.clone(),
+        path.clone(),
+    );
     // RSA generation can take a few seconds.
     let info = tauri::async_runtime::spawn_blocking(move || {
         let key = keys::generate(kind, &comment, p.as_deref())?;
@@ -377,7 +400,9 @@ pub async fn install_public_key(
         app,
         status: Box::new(|_| {}),
     });
-    let conn = hikari_ssh::connect(&target, &context(&state, prompter)).await.map_err(err)?;
+    let conn = hikari_ssh::connect(&target, &context(&state, prompter))
+        .await
+        .map_err(err)?;
     let out = tokio::time::timeout(
         INSTALL_TIMEOUT,
         hikari_ssh::exec::run(&conn, &hikari_ssh::exec::install_key_command(&public_key)),
@@ -390,7 +415,9 @@ pub async fn install_public_key(
     } else {
         Err(format!(
             "The server did not confirm the change (exit code {}). {}",
-            out.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "unknown".into()),
+            out.exit_code
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "unknown".into()),
             out.stderr.trim()
         ))
     }
@@ -443,5 +470,6 @@ pub fn ssh_paths(state: State<'_, AppState>) -> SshPaths {
 }
 
 fn dirs_home() -> Option<PathBuf> {
-    known_hosts::openssh_known_hosts().and_then(|p| p.parent().and_then(|d| d.parent()).map(PathBuf::from))
+    known_hosts::openssh_known_hosts()
+        .and_then(|p| p.parent().and_then(|d| d.parent()).map(PathBuf::from))
 }

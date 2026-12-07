@@ -21,7 +21,9 @@ pub async fn run(conn: &SshConnection, command: &str) -> Result<ExecOutput, SshE
     while let Some(msg) = channel.wait().await {
         match msg {
             ChannelMsg::Data { data } => out.stdout.push_str(&String::from_utf8_lossy(&data)),
-            ChannelMsg::ExtendedData { data, .. } => out.stderr.push_str(&String::from_utf8_lossy(&data)),
+            ChannelMsg::ExtendedData { data, .. } => {
+                out.stderr.push_str(&String::from_utf8_lossy(&data))
+            }
             ChannelMsg::ExitStatus { exit_status } => out.exit_code = Some(exit_status),
             ChannelMsg::Close => break,
             _ => {}

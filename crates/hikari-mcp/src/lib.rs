@@ -72,12 +72,28 @@ pub trait Backend: Send + Sync + 'static {
 
     async fn list_sessions(&self, client: &Client) -> Result<Vec<SessionSummary>, ToolError>;
     /// The last `lines` lines of a session, as text.
-    async fn read_session(&self, client: &Client, session: u64, lines: usize) -> Result<String, ToolError>;
+    async fn read_session(
+        &self,
+        client: &Client,
+        session: u64,
+        lines: usize,
+    ) -> Result<String, ToolError>;
     /// Lines of a session's history containing `pattern` (case-insensitive).
-    async fn search_session(&self, client: &Client, session: u64, pattern: &str, max: usize)
-        -> Result<String, ToolError>;
+    async fn search_session(
+        &self,
+        client: &Client,
+        session: u64,
+        pattern: &str,
+        max: usize,
+    ) -> Result<String, ToolError>;
     /// Types `text` into a session, pressing Enter afterwards if `enter`.
-    async fn send_input(&self, client: &Client, session: u64, text: &str, enter: bool) -> Result<String, ToolError>;
+    async fn send_input(
+        &self,
+        client: &Client,
+        session: u64,
+        text: &str,
+        enter: bool,
+    ) -> Result<String, ToolError>;
     /// Waits until `pattern` appears in the last `lines` lines, or `timeout_secs` pass.
     async fn wait_for_output(
         &self,

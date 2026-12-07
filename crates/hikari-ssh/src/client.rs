@@ -83,10 +83,15 @@ pub struct Client {
 impl Handler for Client {
     type Error = russh::Error;
 
-    async fn check_server_key(&mut self, server_key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+    async fn check_server_key(
+        &mut self,
+        server_key: &PublicKeyOrCertificate,
+    ) -> Result<bool, Self::Error> {
         let key = match server_key {
             PublicKeyOrCertificate::PublicKey { key, .. } => key.clone(),
-            PublicKeyOrCertificate::Certificate(cert) => PublicKey::new(cert.public_key().clone(), ""),
+            PublicKeyOrCertificate::Certificate(cert) => {
+                PublicKey::new(cert.public_key().clone(), "")
+            }
         };
         let verdict = known_hosts::check(
             &self.known_hosts,
@@ -116,8 +121,11 @@ impl Handler for Client {
             .await;
         match decision {
             HostKeyDecision::TrustAndSave => {
-                if let Err(e) = known_hosts::remember(&self.known_hosts, &self.host, self.port, &key) {
-                    self.prompter.status(&format!("Could not save the host key: {e}"));
+                if let Err(e) =
+                    known_hosts::remember(&self.known_hosts, &self.host, self.port, &key)
+                {
+                    self.prompter
+                        .status(&format!("Could not save the host key: {e}"));
                 }
                 Ok(true)
             }
@@ -137,7 +145,8 @@ pub async fn connect(target: &SshTarget, ctx: &ConnectContext) -> Result<SshConn
 
 async fn connect_inner(t: &SshTarget, ctx: &ConnectContext) -> Result<SshConnection, SshError> {
     let config = Arc::new(client::Config {
-        keepalive_interval: (t.keepalive_secs > 0).then(|| Duration::from_secs(t.keepalive_secs.into())),
+        keepalive_interval: (t.keepalive_secs > 0)
+            .then(|| Duration::from_secs(t.keepalive_secs.into())),
         keepalive_max: 3,
         inactivity_timeout: None,
         nodelay: true,
@@ -158,8 +167,10 @@ async fn connect_inner(t: &SshTarget, ctx: &ConnectContext) -> Result<SshConnect
     let (result, jump) = match &t.jump {
         Some(j) => {
             let jump = connect(j, ctx).await?;
-            ctx.prompter
-                .status(&format!("Opening a tunnel through {} to {target_name}…", j.label));
+            ctx.prompter.status(&format!(
+                "Opening a tunnel through {} to {target_name}…",
+                j.label
+            ));
             let channel = jump
                 .handle
                 .channel_open_direct_tcpip(t.host.clone(), t.port.into(), "127.0.0.1", 0)
@@ -168,16 +179,23 @@ async fn connect_inner(t: &SshTarget, ctx: &ConnectContext) -> Result<SshConnect
                     target: target_name.clone(),
                     reason: format!("the jump host could not open a tunnel ({e})"),
                 })?;
-            let r = tokio::time::timeout(CONNECT_TIMEOUT, client::connect_stream(config, channel.into_stream(), handler))
-                .await
-                .map_err(|_| SshError::Timeout(target_name.clone()))?;
+            let r = tokio::time::timeout(
+                CONNECT_TIMEOUT,
+                client::connect_stream(config, channel.into_stream(), handler),
+            )
+            .await
+            .map_err(|_| SshError::Timeout(target_name.clone()))?;
             (r, Some(Box::new(jump)))
         }
         None => {
-            ctx.prompter.status(&format!("Connecting to {target_name}…"));
-            let r = tokio::time::timeout(CONNECT_TIMEOUT, client::connect(config, (t.host.as_str(), t.port), handler))
-                .await
-                .map_err(|_| SshError::Timeout(target_name.clone()))?;
+            ctx.prompter
+                .status(&format!("Connecting to {target_name}…"));
+            let r = tokio::time::timeout(
+                CONNECT_TIMEOUT,
+                client::connect(config, (t.host.as_str(), t.port), handler),
+            )
+            .await
+            .map_err(|_| SshError::Timeout(target_name.clone()))?;
             (r, None)
         }
     };
@@ -193,9 +211,13 @@ async fn connect_inner(t: &SshTarget, ctx: &ConnectContext) -> Result<SshConnect
         }
     })?;
 
-    ctx.prompter.status(&format!("Authenticating as {}…", t.user));
+    ctx.prompter
+        .status(&format!("Authenticating as {}…", t.user));
     authenticate(&mut handle, t, ctx).await?;
-    Ok(SshConnection { handle, _jump: jump })
+    Ok(SshConnection {
+        handle,
+        _jump: jump,
+    })
 }
 
 /// Tracks which methods the server still accepts.
@@ -210,7 +232,9 @@ impl Methods {
     fn update(&mut self, r: AuthResult) -> bool {
         match r {
             AuthResult::Success => true,
-            AuthResult::Failure { remaining_methods, .. } => {
+            AuthResult::Failure {
+                remaining_methods, ..
+            } => {
                 self.0 = Some(remaining_methods);
                 false
             }
@@ -220,7 +244,11 @@ impl Methods {
 
 /// Tries, in order: the configured key file, agent keys, a saved password,
 /// keyboard-interactive, then asking for a password.
-async fn authenticate(handle: &mut Handle<Client>, t: &SshTarget, ctx: &ConnectContext) -> Result<(), SshError> {
+async fn authenticate(
+    handle: &mut Handle<Client>,
+    t: &SshTarget,
+    ctx: &ConnectContext,
+) -> Result<(), SshError> {
     let user = t.user.as_str();
     let mut methods = Methods(None);
     if methods.update(handle.authenticate_none(user).await?) {
@@ -241,13 +269,23 @@ async fn authenticate(handle: &mut Handle<Client>, t: &SshTarget, ctx: &ConnectC
     let password_id = t.secret_id.as_deref().map(secrets::password_id);
     let saved = password_id.as_deref().and_then(secrets::get);
     if let Some(pw) = &saved {
-        if methods.allows(MethodKind::Password) && methods.update(handle.authenticate_password(user, pw).await?) {
+        if methods.allows(MethodKind::Password)
+            && methods.update(handle.authenticate_password(user, pw).await?)
+        {
             return Ok(());
         }
     }
 
     if methods.allows(MethodKind::KeyboardInteractive)
-        && try_keyboard_interactive(handle, t, ctx, saved.as_deref(), password_id.as_deref(), &mut methods).await?
+        && try_keyboard_interactive(
+            handle,
+            t,
+            ctx,
+            saved.as_deref(),
+            password_id.as_deref(),
+            &mut methods,
+        )
+        .await?
     {
         return Ok(());
     }
@@ -293,7 +331,8 @@ async fn try_key_file(
     let key = match keys::load(path, None) {
         Ok(k) => k,
         Err(LoadError::Other(e)) => {
-            ctx.prompter.status(&format!("Skipping key {}: {e}", path.display()));
+            ctx.prompter
+                .status(&format!("Skipping key {}: {e}", path.display()));
             return Ok(false);
         }
         Err(LoadError::NeedsPassphrase) => {
@@ -340,7 +379,11 @@ async fn try_key_file(
     Ok(methods.update(result))
 }
 
-async fn try_agent(handle: &mut Handle<Client>, user: &str, methods: &mut Methods) -> Result<bool, SshError> {
+async fn try_agent(
+    handle: &mut Handle<Client>,
+    user: &str,
+    methods: &mut Methods,
+) -> Result<bool, SshError> {
     #[cfg(windows)]
     {
         if let Ok(agent) = AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await {
@@ -382,7 +425,10 @@ where
         let AgentIdentity::PublicKey { key, .. } = identity else {
             continue;
         };
-        let Ok(result) = handle.authenticate_publickey_with(user, key, hash, &mut agent).await else {
+        let Ok(result) = handle
+            .authenticate_publickey_with(user, key, hash, &mut agent)
+            .await
+        else {
             continue;
         };
         if methods.update(result) {
@@ -419,7 +465,9 @@ async fn try_keyboard_interactive(
                 }
                 return Ok(true);
             }
-            KeyboardInteractiveAuthResponse::Failure { remaining_methods, .. } => {
+            KeyboardInteractiveAuthResponse::Failure {
+                remaining_methods, ..
+            } => {
                 methods.0 = Some(remaining_methods);
                 return Ok(false);
             }
@@ -432,8 +480,9 @@ async fn try_keyboard_interactive(
                 if rounds > 10 {
                     return Ok(false);
                 }
-                let is_password =
-                    prompts.len() == 1 && !prompts[0].echo && prompts[0].prompt.to_lowercase().contains("password");
+                let is_password = prompts.len() == 1
+                    && !prompts[0].echo
+                    && prompts[0].prompt.to_lowercase().contains("password");
                 let answers = if prompts.is_empty() {
                     Vec::new()
                 } else if is_password && saved.is_some() && !saved_used {
@@ -470,7 +519,9 @@ async fn try_keyboard_interactive(
                         .await
                         .ok_or(SshError::Cancelled)?
                 };
-                response = handle.authenticate_keyboard_interactive_respond(answers).await?;
+                response = handle
+                    .authenticate_keyboard_interactive_respond(answers)
+                    .await?;
             }
         }
     }

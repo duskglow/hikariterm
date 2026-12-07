@@ -34,7 +34,10 @@ async fn main() {
         effort: None,
         max_tokens: None,
     };
-    let messages = [ChatMessage { role: Role::User, content: args[2].clone() }];
+    let messages = [ChatMessage {
+        role: Role::User,
+        content: args[2].clone(),
+    }];
     let started = std::time::Instant::now();
     let result = chat(
         &cfg,

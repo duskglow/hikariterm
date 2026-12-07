@@ -26,11 +26,18 @@ pub struct HttpOptions {
     pub token: String,
 }
 
-fn plain(status: StatusCode, msg: &str) -> Response<http_body_util::combinators::UnsyncBoxBody<Bytes, std::io::Error>> {
+fn plain(
+    status: StatusCode,
+    msg: &str,
+) -> Response<http_body_util::combinators::UnsyncBoxBody<Bytes, std::io::Error>> {
     Response::builder()
         .status(status)
         .header("content-type", "text/plain")
-        .body(Full::new(Bytes::from(msg.to_string())).map_err(|e| match e {}).boxed_unsync())
+        .body(
+            Full::new(Bytes::from(msg.to_string()))
+                .map_err(|e| match e {})
+                .boxed_unsync(),
+        )
         .expect("response")
 }
 
@@ -56,7 +63,10 @@ pub async fn serve_http<B: Backend>(
     ];
     let mut config = StreamableHttpServerConfig::default();
     config.allowed_hosts = local_names.clone();
-    config.allowed_origins = vec![format!("http://127.0.0.1:{}", addr.port()), format!("http://localhost:{}", addr.port())];
+    config.allowed_origins = vec![
+        format!("http://127.0.0.1:{}", addr.port()),
+        format!("http://localhost:{}", addr.port()),
+    ];
     config.cancellation_token = cancel.clone();
 
     let factory_backend = backend.clone();
@@ -84,11 +94,21 @@ pub async fn serve_http<B: Backend>(
                     let expected = expected.clone();
                     async move {
                         if req.uri().path() != "/mcp" {
-                            return Ok::<_, std::convert::Infallible>(plain(StatusCode::NOT_FOUND, "use /mcp"));
+                            return Ok::<_, std::convert::Infallible>(plain(
+                                StatusCode::NOT_FOUND,
+                                "use /mcp",
+                            ));
                         }
-                        let auth = req.headers().get("authorization").map(|v| v.as_bytes()).unwrap_or_default();
+                        let auth = req
+                            .headers()
+                            .get("authorization")
+                            .map(|v| v.as_bytes())
+                            .unwrap_or_default();
                         if !same(auth, expected.as_bytes()) {
-                            return Ok(plain(StatusCode::UNAUTHORIZED, "missing or wrong bearer token"));
+                            return Ok(plain(
+                                StatusCode::UNAUTHORIZED,
+                                "missing or wrong bearer token",
+                            ));
                         }
                         match mcp.call(req).await {
                             Ok(resp) => Ok(resp.map(|b| b.map_err(|e| match e {}).boxed_unsync())),

@@ -46,12 +46,24 @@ impl server::Handler for TestServer {
 
     // alice: password "secret"
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
-        Ok(if user == "alice" && password == "secret" { Auth::Accept } else { Auth::reject() })
+        Ok(if user == "alice" && password == "secret" {
+            Auth::Accept
+        } else {
+            Auth::reject()
+        })
     }
 
     // carol: public key
-    async fn auth_publickey(&mut self, user: &str, key: VerifiedPublicKey<'_>) -> Result<Auth, Self::Error> {
-        let ok = user == "carol" && self.allowed_key.as_ref().is_some_and(|k| k.key_data() == key.public_key.key_data());
+    async fn auth_publickey(
+        &mut self,
+        user: &str,
+        key: VerifiedPublicKey<'_>,
+    ) -> Result<Auth, Self::Error> {
+        let ok = user == "carol"
+            && self
+                .allowed_key
+                .as_ref()
+                .is_some_and(|k| k.key_data() == key.public_key.key_data());
         Ok(if ok { Auth::Accept } else { Auth::reject() })
     }
 
@@ -69,11 +81,21 @@ impl server::Handler for TestServer {
             None => Ok(Auth::Partial {
                 name: "Two-step".into(),
                 instructions: "".into(),
-                prompts: vec![("Password: ".into(), false), ("Verification code: ".into(), true)].into(),
+                prompts: vec![
+                    ("Password: ".into(), false),
+                    ("Verification code: ".into(), true),
+                ]
+                .into(),
             }),
             Some(answers) => {
-                let a: Vec<String> = answers.map(|b| String::from_utf8_lossy(&b).into_owned()).collect();
-                Ok(if a == ["secret", "123456"] { Auth::Accept } else { Auth::reject() })
+                let a: Vec<String> = answers
+                    .map(|b| String::from_utf8_lossy(&b).into_owned())
+                    .collect();
+                Ok(if a == ["secret", "123456"] {
+                    Auth::Accept
+                } else {
+                    Auth::reject()
+                })
             }
         }
     }
@@ -90,13 +112,22 @@ impl server::Handler for TestServer {
         Ok(())
     }
 
-    async fn subsystem_request(&mut self, channel: ChannelId, name: &str, session: &mut Session) -> Result<(), Self::Error> {
+    async fn subsystem_request(
+        &mut self,
+        channel: ChannelId,
+        name: &str,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
         let ch = self.channels.lock().remove(&channel);
         match (name, ch, &self.sftp_root) {
             ("sftp", Some(ch), Some(root)) => {
                 self.sessions.lock().retain(|c| *c != channel);
                 session.channel_success(channel)?;
-                russh_sftp::server::run(ch.into_stream(), support::sftp_fs::FsSftp::new(root.clone())).await;
+                russh_sftp::server::run(
+                    ch.into_stream(),
+                    support::sftp_fs::FsSftp::new(root.clone()),
+                )
+                .await;
                 Ok(())
             }
             _ => session.channel_failure(channel),
@@ -117,7 +148,11 @@ impl server::Handler for TestServer {
         session.channel_success(channel)
     }
 
-    async fn shell_request(&mut self, channel: ChannelId, session: &mut Session) -> Result<(), Self::Error> {
+    async fn shell_request(
+        &mut self,
+        channel: ChannelId,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
         // Drop the channel object so its data goes to `data()` below.
         self.channels.lock().remove(&channel);
         session.channel_success(channel)?;
@@ -136,7 +171,12 @@ impl server::Handler for TestServer {
         session.data(channel, format!("size {cols}x{rows}\r\n").into_bytes())
     }
 
-    async fn data(&mut self, channel: ChannelId, data: &[u8], session: &mut Session) -> Result<(), Self::Error> {
+    async fn data(
+        &mut self,
+        channel: ChannelId,
+        data: &[u8],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
         if !self.sessions.lock().contains(&channel) {
             return Ok(());
         }
@@ -231,7 +271,10 @@ impl Prompter for TestPrompter {
     }
     async fn secret(&self, p: SecretPrompt) -> Option<SecretAnswer> {
         self.log.lock().secrets.push(p.message);
-        self.secret.clone().map(|value| SecretAnswer { value, remember: false })
+        self.secret.clone().map(|value| SecretAnswer {
+            value,
+            remember: false,
+        })
     }
     async fn keyboard_interactive(&self, p: KeyboardPrompt) -> Option<Vec<String>> {
         self.log.lock().keyboard.push(p);
@@ -264,7 +307,11 @@ fn ctx(known_hosts: PathBuf, prompter: Arc<TestPrompter>) -> ConnectContext {
 }
 
 /// Collects terminal output until `needle` appears.
-fn wait_for(rx: &mpsc::Receiver<TransportEvent>, out: &mut String, needle: &str) -> Option<Option<i32>> {
+fn wait_for(
+    rx: &mpsc::Receiver<TransportEvent>,
+    out: &mut String,
+    needle: &str,
+) -> Option<Option<i32>> {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while std::time::Instant::now() < deadline {
         match rx.recv_timeout(Duration::from_millis(100)) {
@@ -289,7 +336,9 @@ async fn password_auth_host_key_and_terminal() {
 
     // First connection asks about the unknown host key and saves it.
     let p = TestPrompter::new(Some("secret"));
-    let conn = connect(&target(port, "alice"), &ctx(kh.clone(), p.clone())).await.unwrap();
+    let conn = connect(&target(port, "alice"), &ctx(kh.clone(), p.clone()))
+        .await
+        .unwrap();
     {
         let log = p.log.lock();
         assert_eq!(log.host_keys.len(), 1);
@@ -303,7 +352,12 @@ async fn password_auth_host_key_and_terminal() {
     let sink = Arc::new(move |e| {
         let _ = tx.send(e);
     });
-    let req = TerminalRequest { term: "xterm-256color".into(), cols: 80, rows: 24, env: vec![] };
+    let req = TerminalRequest {
+        term: "xterm-256color".into(),
+        cols: 80,
+        rows: 24,
+        env: vec![],
+    };
     let term = SshTransport::open(conn, req, sink).await.unwrap();
     let rx2 = tokio::task::spawn_blocking(move || {
         let mut out = String::new();
@@ -326,7 +380,9 @@ async fn password_auth_host_key_and_terminal() {
 
     // Second connection: key is known now, so no host key prompt.
     let p2 = TestPrompter::new(Some("secret"));
-    connect(&target(port, "alice"), &ctx(kh, p2.clone())).await.unwrap();
+    connect(&target(port, "alice"), &ctx(kh, p2.clone()))
+        .await
+        .unwrap();
     assert!(p2.log.lock().host_keys.is_empty());
 }
 
@@ -335,10 +391,13 @@ async fn wrong_password_fails_after_three_tries() {
     let port = start_server(None).await;
     let dir = tempfile::tempdir().unwrap();
     let p = TestPrompter::new(Some("wrong"));
-    let err = connect(&target(port, "alice"), &ctx(dir.path().join("kh"), p.clone()))
-        .await
-        .err()
-        .expect("should fail");
+    let err = connect(
+        &target(port, "alice"),
+        &ctx(dir.path().join("kh"), p.clone()),
+    )
+    .await
+    .err()
+    .expect("should fail");
     assert!(matches!(err, SshError::AuthFailed(_)), "{err}");
     assert_eq!(p.log.lock().secrets.len(), 3);
 }
@@ -353,12 +412,18 @@ async fn rejected_host_key_stops_the_connection() {
         keyboard: None,
         log: Mutex::default(),
     });
-    let err = connect(&target(port, "alice"), &ctx(dir.path().join("kh"), p.clone()))
-        .await
-        .err()
-        .expect("should fail");
+    let err = connect(
+        &target(port, "alice"),
+        &ctx(dir.path().join("kh"), p.clone()),
+    )
+    .await
+    .err()
+    .expect("should fail");
     assert!(matches!(err, SshError::HostKeyRejected(_)), "{err}");
-    assert!(p.log.lock().secrets.is_empty(), "never got as far as asking for a password");
+    assert!(
+        p.log.lock().secrets.is_empty(),
+        "never got as far as asking for a password"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -371,7 +436,9 @@ async fn keyboard_interactive_with_two_prompts() {
         keyboard: Some(vec!["secret".into(), "123456".into()]),
         log: Mutex::default(),
     });
-    connect(&target(port, "bob"), &ctx(dir.path().join("kh"), p.clone())).await.unwrap();
+    connect(&target(port, "bob"), &ctx(dir.path().join("kh"), p.clone()))
+        .await
+        .unwrap();
     let log = p.log.lock();
     assert_eq!(log.keyboard.len(), 1);
     assert_eq!(log.keyboard[0].prompts.len(), 2);
@@ -392,10 +459,16 @@ async fn encrypted_key_file_asks_for_passphrase() {
     let mut t = target(port, "carol");
     t.key_path = Some(key_path);
     let p = TestPrompter::new(Some("pass phrase"));
-    connect(&t, &ctx(dir.path().join("kh"), p.clone())).await.unwrap();
+    connect(&t, &ctx(dir.path().join("kh"), p.clone()))
+        .await
+        .unwrap();
     let log = p.log.lock();
     assert_eq!(log.secrets.len(), 1);
-    assert!(log.secrets[0].starts_with("Passphrase"), "{:?}", log.secrets);
+    assert!(
+        log.secrets[0].starts_with("Passphrase"),
+        "{:?}",
+        log.secrets
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -407,7 +480,9 @@ async fn jump_host_tunnels_to_target() {
     let mut t = target(target_port, "alice");
     t.jump = Some(Box::new(target(jump_port, "alice")));
     let p = TestPrompter::new(Some("secret"));
-    let conn = connect(&t, &ctx(dir.path().join("kh"), p.clone())).await.unwrap();
+    let conn = connect(&t, &ctx(dir.path().join("kh"), p.clone()))
+        .await
+        .unwrap();
     // Two servers, two host keys and two passwords.
     assert_eq!(p.log.lock().host_keys.len(), 2);
     assert_eq!(p.log.lock().secrets.len(), 2);
@@ -417,7 +492,12 @@ async fn jump_host_tunnels_to_target() {
     let sink = Arc::new(move |e| {
         let _ = tx.send(e);
     });
-    let req = TerminalRequest { term: "xterm".into(), cols: 80, rows: 24, env: vec![] };
+    let req = TerminalRequest {
+        term: "xterm".into(),
+        cols: 80,
+        rows: 24,
+        env: vec![],
+    };
     let term = SshTransport::open(conn, req, sink).await.unwrap();
     tokio::task::spawn_blocking(move || {
         let mut out = String::new();
@@ -442,19 +522,29 @@ async fn sftp_browse_upload_download_conflicts_and_cancel() {
     fs::write(local.path().join("a.txt"), &big).unwrap();
     fs::create_dir_all(local.path().join("project").join("sub")).unwrap();
     fs::write(local.path().join("project").join("x.txt"), "x").unwrap();
-    fs::write(local.path().join("project").join("sub").join("y.bin"), [1u8, 2, 3]).unwrap();
+    fs::write(
+        local.path().join("project").join("sub").join("y.bin"),
+        [1u8, 2, 3],
+    )
+    .unwrap();
 
     let port = start_server_with(None, Some(remote_root.path().to_path_buf())).await;
     let kh = tempfile::tempdir().unwrap();
-    let conn = connect(&target(port, "alice"), &ctx(kh.path().join("kh"), TestPrompter::new(Some("secret"))))
-        .await
-        .unwrap();
+    let conn = connect(
+        &target(port, "alice"),
+        &ctx(kh.path().join("kh"), TestPrompter::new(Some("secret"))),
+    )
+    .await
+    .unwrap();
     let s = sftp::open(&conn).await.unwrap();
     assert_eq!(sftp::home(&s).await.unwrap(), "/");
 
     // Folders first.
     let entries = sftp::list(&s, "/").await.unwrap();
-    assert_eq!(entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["docs", "a.txt"]);
+    assert_eq!(
+        entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+        ["docs", "a.txt"]
+    );
     assert_eq!(entries[0].kind, EntryKind::Dir);
 
     let last = std::sync::Arc::new(Mutex::new(Progress::default()));
@@ -466,42 +556,88 @@ async fn sftp_browse_upload_download_conflicts_and_cancel() {
     let a = local.path().join("a.txt");
 
     // Conflicts: keep both, skip, replace.
-    let kept = sftp::upload(&s, &a, "/", Conflict::Rename, &never, &record).await.unwrap();
+    let kept = sftp::upload(&s, &a, "/", Conflict::Rename, &never, &record)
+        .await
+        .unwrap();
     assert_eq!(kept.as_deref(), Some("/a (1).txt"));
     assert_eq!(fs::read(remote_root.path().join("a (1).txt")).unwrap(), big);
     let p = *last.lock();
-    assert_eq!((p.bytes, p.total, p.files_done), (big.len() as u64, big.len() as u64, 1));
+    assert_eq!(
+        (p.bytes, p.total, p.files_done),
+        (big.len() as u64, big.len() as u64, 1)
+    );
 
-    assert_eq!(sftp::upload(&s, &a, "/", Conflict::Skip, &never, &record).await.unwrap(), None);
-    assert_eq!(fs::read_to_string(remote_root.path().join("a.txt")).unwrap(), "old");
-    sftp::upload(&s, &a, "/", Conflict::Overwrite, &never, &record).await.unwrap();
+    assert_eq!(
+        sftp::upload(&s, &a, "/", Conflict::Skip, &never, &record)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        fs::read_to_string(remote_root.path().join("a.txt")).unwrap(),
+        "old"
+    );
+    sftp::upload(&s, &a, "/", Conflict::Overwrite, &never, &record)
+        .await
+        .unwrap();
     assert_eq!(fs::read(remote_root.path().join("a.txt")).unwrap(), big);
 
     // Folders upload recursively.
-    let up = sftp::upload(&s, &local.path().join("project"), "/docs", Conflict::Rename, &never, &record)
-        .await
-        .unwrap();
+    let up = sftp::upload(
+        &s,
+        &local.path().join("project"),
+        "/docs",
+        Conflict::Rename,
+        &never,
+        &record,
+    )
+    .await
+    .unwrap();
     assert_eq!(up.as_deref(), Some("/docs/project"));
-    assert_eq!(fs::read(remote_root.path().join("docs/project/sub/y.bin")).unwrap(), [1, 2, 3]);
+    assert_eq!(
+        fs::read(remote_root.path().join("docs/project/sub/y.bin")).unwrap(),
+        [1, 2, 3]
+    );
     assert_eq!(last.lock().files_total, 2);
 
     // And download recursively; a second copy is kept beside the first.
     let dl = tempfile::tempdir().unwrap();
-    let got = sftp::download(&s, "/docs/project", dl.path(), Conflict::Rename, &never, &record)
-        .await
-        .unwrap()
-        .unwrap();
+    let got = sftp::download(
+        &s,
+        "/docs/project",
+        dl.path(),
+        Conflict::Rename,
+        &never,
+        &record,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(fs::read_to_string(got.join("x.txt")).unwrap(), "x");
     assert_eq!(fs::read(got.join("sub").join("y.bin")).unwrap(), [1, 2, 3]);
-    let again = sftp::download(&s, "/docs/project", dl.path(), Conflict::Rename, &never, &record)
-        .await
-        .unwrap()
-        .unwrap();
+    let again = sftp::download(
+        &s,
+        "/docs/project",
+        dl.path(),
+        Conflict::Rename,
+        &never,
+        &record,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(again.file_name().unwrap(), "project (1)");
-    let file = sftp::download(&s, "/a.txt", dl.path(), Conflict::Overwrite, &never, &record)
-        .await
-        .unwrap()
-        .unwrap();
+    let file = sftp::download(
+        &s,
+        "/a.txt",
+        dl.path(),
+        Conflict::Overwrite,
+        &never,
+        &record,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(fs::read(file).unwrap(), big);
 
     // Cancelling leaves no partial files behind on either side.
@@ -510,9 +646,21 @@ async fn sftp_browse_upload_download_conflicts_and_cancel() {
     let err = sftp::upload(&s, &a, "/docs", Conflict::Overwrite, &cancelled, &record).await;
     assert!(matches!(err, Err(SshError::Cancelled)));
     assert!(!remote_root.path().join("docs/a.txt").exists());
-    let err = sftp::download(&s, "/a.txt", local.path(), Conflict::Rename, &cancelled, &record).await;
+    let err = sftp::download(
+        &s,
+        "/a.txt",
+        local.path(),
+        Conflict::Rename,
+        &cancelled,
+        &record,
+    )
+    .await;
     assert!(matches!(err, Err(SshError::Cancelled)));
-    assert!(fs::read_dir(local.path()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".part")));
+    assert!(fs::read_dir(local.path()).unwrap().all(|e| !e
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .ends_with(".part")));
 
     // Recursive delete.
     sftp::remove_recursive(&s, "/docs/project").await.unwrap();

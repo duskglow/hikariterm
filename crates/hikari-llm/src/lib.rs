@@ -79,15 +79,26 @@ pub struct ChatMessage {
 
 /// What a streaming reply produces, in order.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum StreamEvent {
     /// The model that is answering (may change once if a fallback happens).
-    Model { model: String },
+    Model {
+        model: String,
+    },
     /// The model is reasoning before answering; sent once per reply.
     Thinking,
-    Text { text: String },
+    Text {
+        text: String,
+    },
     /// Claude declined and the request continued on another model.
-    Fallback { from: String, to: String },
+    Fallback {
+        from: String,
+        to: String,
+    },
     /// The model declined to answer.
     Refusal {
         category: Option<String>,
@@ -161,7 +172,10 @@ pub async fn list_models(cfg: &ProviderConfig) -> Result<Vec<String>, LlmError> 
 pub fn is_local(cfg: &ProviderConfig) -> bool {
     url::Url::parse(&cfg.base())
         .ok()
-        .and_then(|u| u.host_str().map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase()))
+        .and_then(|u| {
+            u.host_str()
+                .map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())
+        })
         .is_some_and(|h| h == "localhost" || h == "::1" || h.starts_with("127."))
 }
 
@@ -170,21 +184,40 @@ mod tests {
     use super::*;
 
     fn cfg(kind: ProviderKind, base: &str) -> ProviderConfig {
-        ProviderConfig { kind, base_url: base.into(), model: "m".into(), api_key: None, effort: None, max_tokens: None }
+        ProviderConfig {
+            kind,
+            base_url: base.into(),
+            model: "m".into(),
+            api_key: None,
+            effort: None,
+            max_tokens: None,
+        }
     }
 
     #[test]
     fn locality() {
         assert!(is_local(&cfg(ProviderKind::Ollama, "")));
-        assert!(is_local(&cfg(ProviderKind::OpenAi, "http://localhost:1234/v1")));
+        assert!(is_local(&cfg(
+            ProviderKind::OpenAi,
+            "http://localhost:1234/v1"
+        )));
         assert!(is_local(&cfg(ProviderKind::OpenAi, "http://[::1]:8080/v1")));
         assert!(!is_local(&cfg(ProviderKind::Anthropic, "")));
-        assert!(!is_local(&cfg(ProviderKind::Ollama, "http://gpu-box:11434")));
+        assert!(!is_local(&cfg(
+            ProviderKind::Ollama,
+            "http://gpu-box:11434"
+        )));
     }
 
     #[test]
     fn base_url_defaults_and_trims() {
-        assert_eq!(cfg(ProviderKind::Anthropic, "").base(), "https://api.anthropic.com");
-        assert_eq!(cfg(ProviderKind::OpenAi, "http://x/v1/ ").base(), "http://x/v1");
+        assert_eq!(
+            cfg(ProviderKind::Anthropic, "").base(),
+            "https://api.anthropic.com"
+        );
+        assert_eq!(
+            cfg(ProviderKind::OpenAi, "http://x/v1/ ").base(),
+            "http://x/v1"
+        );
     }
 }

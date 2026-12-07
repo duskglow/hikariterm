@@ -17,7 +17,11 @@ const DEFAULT_MAX_TOKENS: u32 = 64_000;
 fn supports_fallbacks(model: &str) -> bool {
     matches!(
         model,
-        "claude-fable-5-2" | "claude-fable-5-1" | "claude-opus-5-5" | "claude-opus-5" | "claude-sonnet-5-5"
+        "claude-fable-5-2"
+            | "claude-fable-5-1"
+            | "claude-opus-5-5"
+            | "claude-opus-5"
+            | "claude-sonnet-5-5"
     )
 }
 
@@ -25,7 +29,11 @@ fn api_key(cfg: &ProviderConfig) -> Result<&str, LlmError> {
     cfg.api_key
         .as_deref()
         .filter(|k| !k.trim().is_empty())
-        .ok_or_else(|| LlmError::Config("no Anthropic API key is set; add one in Settings › AI assistant".into()))
+        .ok_or_else(|| {
+            LlmError::Config(
+                "no Anthropic API key is set; add one in Settings › AI assistant".into(),
+            )
+        })
 }
 
 pub(crate) fn request_body(cfg: &ProviderConfig, system: &str, messages: &[ChatMessage]) -> Value {
@@ -84,18 +92,31 @@ pub(crate) async fn chat(
         match v["type"].as_str().unwrap_or_default() {
             "message_start" => {
                 if let Some(m) = v.pointer("/message/model").and_then(Value::as_str) {
-                    on_event(StreamEvent::Model { model: m.to_string() });
+                    on_event(StreamEvent::Model {
+                        model: m.to_string(),
+                    });
                 }
-                input_tokens = v.pointer("/message/usage/input_tokens").and_then(Value::as_u64);
+                input_tokens = v
+                    .pointer("/message/usage/input_tokens")
+                    .and_then(Value::as_u64);
             }
             "content_block_start" => {
                 let block = &v["content_block"];
                 match block["type"].as_str() {
                     // A server-side fallback: the declined model and the one continuing.
                     Some("fallback") => {
-                        let from = block.pointer("/from/model").and_then(Value::as_str).unwrap_or_default();
-                        let to = block.pointer("/to/model").and_then(Value::as_str).unwrap_or_default();
-                        on_event(StreamEvent::Fallback { from: from.into(), to: to.into() });
+                        let from = block
+                            .pointer("/from/model")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let to = block
+                            .pointer("/to/model")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        on_event(StreamEvent::Fallback {
+                            from: from.into(),
+                            to: to.into(),
+                        });
                         if !to.is_empty() {
                             on_event(StreamEvent::Model { model: to.into() });
                         }
@@ -110,7 +131,9 @@ pub(crate) async fn chat(
             "content_block_delta" => {
                 if v.pointer("/delta/type").and_then(Value::as_str) == Some("text_delta") {
                     if let Some(t) = v.pointer("/delta/text").and_then(Value::as_str) {
-                        on_event(StreamEvent::Text { text: t.to_string() });
+                        on_event(StreamEvent::Text {
+                            text: t.to_string(),
+                        });
                     }
                 }
             }
@@ -126,8 +149,14 @@ pub(crate) async fn chat(
                 }
             }
             "error" => {
-                let message = v.pointer("/error/message").and_then(Value::as_str).unwrap_or("stream error");
-                let kind = v.pointer("/error/type").and_then(Value::as_str).unwrap_or("error");
+                let message = v
+                    .pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("stream error");
+                let kind = v
+                    .pointer("/error/type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("error");
                 failure = Some(LlmError::Api {
                     status: if kind == "overloaded_error" { 529 } else { 500 },
                     message: message.to_string(),
@@ -152,7 +181,11 @@ pub(crate) async fn chat(
             explanation: d["explanation"].as_str().map(str::to_string),
         });
     }
-    on_event(StreamEvent::Done { stop_reason, input_tokens, output_tokens });
+    on_event(StreamEvent::Done {
+        stop_reason,
+        input_tokens,
+        output_tokens,
+    });
     Ok(())
 }
 
@@ -169,6 +202,10 @@ pub(crate) async fn list_models(cfg: &ProviderConfig) -> Result<Vec<String>, Llm
     let v: Value = resp.json().await?;
     Ok(v["data"]
         .as_array()
-        .map(|a| a.iter().filter_map(|m| m["id"].as_str().map(str::to_string)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|m| m["id"].as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default())
 }

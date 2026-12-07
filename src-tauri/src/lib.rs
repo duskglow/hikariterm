@@ -1,7 +1,7 @@
 mod ai;
 mod commands;
-mod settings;
 mod mcp;
+mod settings;
 mod sftp;
 mod ssh;
 
@@ -43,7 +43,9 @@ impl AppState {
         let store = match ConfigStore::platform() {
             Ok(s) => Some(s),
             Err(e) => {
-                report.warnings.push(format!("Settings will not be saved: {e}"));
+                report
+                    .warnings
+                    .push(format!("Settings will not be saved: {e}"));
                 None
             }
         };
@@ -108,7 +110,8 @@ pub fn run() {
             // Release builds get an updater section merged into their config
             // (see scripts/ci-config.mjs); other builds have no updater.
             if updater_configured(app.handle()) {
-                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
             }
             mcp::apply(app.handle());
             Ok(())

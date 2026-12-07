@@ -56,7 +56,8 @@ impl server::Server for Dev {
 
 impl Dev {
     fn authorized(&self, key: &hikari_ssh::ssh_key::PublicKey) -> bool {
-        let Ok(text) = std::fs::read_to_string(self.home.join(".ssh").join("authorized_keys")) else {
+        let Ok(text) = std::fs::read_to_string(self.home.join(".ssh").join("authorized_keys"))
+        else {
             return false;
         };
         text.lines().any(|line| {
@@ -73,13 +74,23 @@ impl server::Handler for Dev {
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
         let ok = user == "test" && password == "test";
-        println!("password auth for {user}: {}", if ok { "accepted" } else { "rejected" });
+        println!(
+            "password auth for {user}: {}",
+            if ok { "accepted" } else { "rejected" }
+        );
         Ok(if ok { Auth::Accept } else { Auth::reject() })
     }
 
-    async fn auth_publickey(&mut self, user: &str, key: VerifiedPublicKey<'_>) -> Result<Auth, Self::Error> {
+    async fn auth_publickey(
+        &mut self,
+        user: &str,
+        key: VerifiedPublicKey<'_>,
+    ) -> Result<Auth, Self::Error> {
         let ok = self.authorized(key.public_key);
-        println!("public key auth for {user}: {}", if ok { "accepted" } else { "rejected" });
+        println!(
+            "public key auth for {user}: {}",
+            if ok { "accepted" } else { "rejected" }
+        );
         Ok(if ok { Auth::Accept } else { Auth::reject() })
     }
 
@@ -96,11 +107,21 @@ impl server::Handler for Dev {
             None => Auth::Partial {
                 name: "Dev server sign-in".into(),
                 instructions: "Use password test and code 123456.".into(),
-                prompts: vec![("Password: ".into(), false), ("Verification code: ".into(), true)].into(),
+                prompts: vec![
+                    ("Password: ".into(), false),
+                    ("Verification code: ".into(), true),
+                ]
+                .into(),
             },
             Some(r) => {
-                let a: Vec<String> = r.map(|b| String::from_utf8_lossy(&b).into_owned()).collect();
-                if a == ["test", "123456"] { Auth::Accept } else { Auth::reject() }
+                let a: Vec<String> = r
+                    .map(|b| String::from_utf8_lossy(&b).into_owned())
+                    .collect();
+                if a == ["test", "123456"] {
+                    Auth::Accept
+                } else {
+                    Auth::reject()
+                }
             }
         })
     }
@@ -116,13 +137,22 @@ impl server::Handler for Dev {
         Ok(())
     }
 
-    async fn subsystem_request(&mut self, channel: ChannelId, name: &str, session: &mut Session) -> Result<(), Self::Error> {
+    async fn subsystem_request(
+        &mut self,
+        channel: ChannelId,
+        name: &str,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
         let ch = self.channels.lock().remove(&channel);
         match (name, ch) {
             ("sftp", Some(ch)) => {
                 println!("sftp session started");
                 session.channel_success(channel)?;
-                russh_sftp::server::run(ch.into_stream(), sftp_fs::FsSftp::new(self.home.join("files"))).await;
+                russh_sftp::server::run(
+                    ch.into_stream(),
+                    sftp_fs::FsSftp::new(self.home.join("files")),
+                )
+                .await;
                 Ok(())
             }
             _ => session.channel_failure(channel),
@@ -141,11 +171,17 @@ impl server::Handler for Dev {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         println!("pty {term} {cols}x{rows}");
-        self.sizes.lock().insert(channel, (cols as u16, rows as u16));
+        self.sizes
+            .lock()
+            .insert(channel, (cols as u16, rows as u16));
         session.channel_success(channel)
     }
 
-    async fn shell_request(&mut self, channel: ChannelId, session: &mut Session) -> Result<(), Self::Error> {
+    async fn shell_request(
+        &mut self,
+        channel: ChannelId,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
         self.channels.lock().remove(&channel);
         let (cols, rows) = self.sizes.lock().get(&channel).copied().unwrap_or((80, 24));
         let handle = session.handle();
@@ -159,7 +195,10 @@ impl server::Handler for Dev {
                 session.channel_success(channel)?;
             }
             Err(e) => {
-                session.data(channel, format!("could not start shell: {e}\r\n").into_bytes())?;
+                session.data(
+                    channel,
+                    format!("could not start shell: {e}\r\n").into_bytes(),
+                )?;
                 return session.close(channel);
             }
         }
@@ -173,7 +212,9 @@ impl server::Handler for Dev {
                         }
                     }
                     TransportEvent::Exit(code) => {
-                        let _ = handle.exit_status_request(channel, code.unwrap_or(0) as u32).await;
+                        let _ = handle
+                            .exit_status_request(channel, code.unwrap_or(0) as u32)
+                            .await;
                         let _ = handle.eof(channel).await;
                         let _ = handle.close(channel).await;
                         break;
@@ -185,7 +226,12 @@ impl server::Handler for Dev {
         Ok(())
     }
 
-    async fn data(&mut self, channel: ChannelId, data: &[u8], _session: &mut Session) -> Result<(), Self::Error> {
+    async fn data(
+        &mut self,
+        channel: ChannelId,
+        data: &[u8],
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
         if let Some(pty) = self.ptys.lock().get(&channel) {
             let _ = pty.write(data);
         }
@@ -207,7 +253,12 @@ impl server::Handler for Dev {
         Ok(())
     }
 
-    async fn exec_request(&mut self, channel: ChannelId, data: &[u8], session: &mut Session) -> Result<(), Self::Error> {
+    async fn exec_request(
+        &mut self,
+        channel: ChannelId,
+        data: &[u8],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
         self.channels.lock().remove(&channel);
         let command = String::from_utf8_lossy(data).into_owned();
         println!("exec: {command}");
@@ -230,7 +281,11 @@ impl server::Handler for Dev {
         Ok(())
     }
 
-    async fn channel_close(&mut self, channel: ChannelId, _session: &mut Session) -> Result<(), Self::Error> {
+    async fn channel_close(
+        &mut self,
+        channel: ChannelId,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
         if let Some(pty) = self.ptys.lock().remove(&channel) {
             let _ = pty.close();
         }
@@ -241,10 +296,13 @@ impl server::Handler for Dev {
 /// Runs `command` in a POSIX shell with HOME set to the dev server's home.
 fn posix_shell(home: &Path, command: &str) -> std::io::Result<std::process::Output> {
     let sh = if cfg!(windows) {
-        [r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files (x86)\Git\bin\bash.exe"]
-            .into_iter()
-            .find(|p| Path::new(p).exists())
-            .ok_or_else(|| std::io::Error::other("exec needs Git Bash on Windows"))?
+        [
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"C:\Program Files (x86)\Git\bin\bash.exe",
+        ]
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+        .ok_or_else(|| std::io::Error::other("exec needs Git Bash on Windows"))?
     } else {
         "/bin/sh"
     };
@@ -264,24 +322,40 @@ fn host_key(home: &Path) -> PrivateKey {
     }
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).expect("generate host key");
     std::fs::create_dir_all(home).expect("create home");
-    std::fs::write(&path, key.to_openssh(LineEnding::LF).expect("encode").as_bytes()).expect("write host key");
+    std::fs::write(
+        &path,
+        key.to_openssh(LineEnding::LF).expect("encode").as_bytes(),
+    )
+    .expect("write host key");
     key
 }
 
 #[tokio::main]
 async fn main() {
-    let port: u16 = std::env::args().nth(1).and_then(|p| p.parse().ok()).unwrap_or(2222);
+    let port: u16 = std::env::args()
+        .nth(1)
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(2222);
     let home = std::env::temp_dir().join("hikariterm-dev-sshd");
     let key = host_key(&home);
-    let shell = detect_shells().into_iter().next().expect("no local shell found");
+    let shell = detect_shells()
+        .into_iter()
+        .next()
+        .expect("no local shell found");
     let files = home.join("files");
     std::fs::create_dir_all(files.join("logs")).expect("create SFTP folder");
     let sample = files.join("README.txt");
     if !sample.exists() {
-        let _ = std::fs::write(&sample, "Files served over SFTP by the HikariTerm dev server.
-");
-        let _ = std::fs::write(files.join("logs").join("app.log"), "2026-12-04 12:00:00 started
-");
+        let _ = std::fs::write(
+            &sample,
+            "Files served over SFTP by the HikariTerm dev server.
+",
+        );
+        let _ = std::fs::write(
+            files.join("logs").join("app.log"),
+            "2026-12-04 12:00:00 started
+",
+        );
     }
 
     let config = Arc::new(server::Config {
@@ -293,7 +367,10 @@ async fn main() {
     let listener = TcpListener::bind(("127.0.0.1", port)).await.expect("bind");
     println!("HikariTerm dev SSH server on 127.0.0.1:{port}");
     println!("  home:        {}", home.display());
-    println!("  host key:    {}", key.public_key().fingerprint(Default::default()));
+    println!(
+        "  host key:    {}",
+        key.public_key().fingerprint(Default::default())
+    );
     println!("  shell:       {}", shell.name);
     println!("  sftp root:   {}", files.display());
     println!("  users:       test/test (password), mfa (keyboard-interactive: test + 123456)");
@@ -304,5 +381,8 @@ async fn main() {
         sizes: Arc::default(),
         channels: Arc::default(),
     };
-    server.run_on_socket(config, &listener).await.expect("server failed");
+    server
+        .run_on_socket(config, &listener)
+        .await
+        .expect("server failed");
 }

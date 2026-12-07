@@ -8,7 +8,11 @@ use crate::{http_client, ChatMessage, LlmError, ProviderConfig, StreamEvent};
 
 pub(crate) fn request_body(cfg: &ProviderConfig, system: &str, messages: &[ChatMessage]) -> Value {
     let mut msgs = vec![json!({ "role": "system", "content": system })];
-    msgs.extend(messages.iter().map(|m| json!({ "role": m.role, "content": m.content })));
+    msgs.extend(
+        messages
+            .iter()
+            .map(|m| json!({ "role": m.role, "content": m.content })),
+    );
     let mut body = json!({ "model": cfg.model, "stream": true, "messages": msgs });
     if let Some(n) = cfg.max_tokens {
         body["options"] = json!({ "num_predict": n });
@@ -31,7 +35,9 @@ pub(crate) async fn chat(
     if !resp.status().is_success() {
         return Err(api_error(resp).await);
     }
-    on_event(StreamEvent::Model { model: cfg.model.clone() });
+    on_event(StreamEvent::Model {
+        model: cfg.model.clone(),
+    });
 
     let mut thinking_sent = false;
     let mut done = None;
@@ -41,15 +47,24 @@ pub(crate) async fn chat(
         }
         let v: Value = serde_json::from_str(line).map_err(|e| LlmError::Protocol(e.to_string()))?;
         if let Some(err) = v["error"].as_str() {
-            return Err(LlmError::Api { status: 500, message: err.to_string() });
+            return Err(LlmError::Api {
+                status: 500,
+                message: err.to_string(),
+            });
         }
-        if !thinking_sent && v.pointer("/message/thinking").and_then(Value::as_str).is_some_and(|t| !t.is_empty()) {
+        if !thinking_sent
+            && v.pointer("/message/thinking")
+                .and_then(Value::as_str)
+                .is_some_and(|t| !t.is_empty())
+        {
             thinking_sent = true;
             on_event(StreamEvent::Thinking);
         }
         if let Some(t) = v.pointer("/message/content").and_then(Value::as_str) {
             if !t.is_empty() {
-                on_event(StreamEvent::Text { text: t.to_string() });
+                on_event(StreamEvent::Text {
+                    text: t.to_string(),
+                });
             }
         }
         if v["done"].as_bool() == Some(true) {
@@ -63,7 +78,11 @@ pub(crate) async fn chat(
         Ok(true)
     })
     .await?;
-    on_event(done.unwrap_or(StreamEvent::Done { stop_reason: None, input_tokens: None, output_tokens: None }));
+    on_event(done.unwrap_or(StreamEvent::Done {
+        stop_reason: None,
+        input_tokens: None,
+        output_tokens: None,
+    }));
     Ok(())
 }
 
@@ -79,6 +98,10 @@ pub(crate) async fn list_models(cfg: &ProviderConfig) -> Result<Vec<String>, Llm
     let v: Value = resp.json().await?;
     Ok(v["models"]
         .as_array()
-        .map(|a| a.iter().filter_map(|m| m["name"].as_str().map(str::to_string)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|m| m["name"].as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default())
 }

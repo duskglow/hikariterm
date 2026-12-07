@@ -60,14 +60,19 @@ pub fn detect_shells() -> Vec<ShellProfile> {
 #[cfg(windows)]
 fn detect_windows() -> Vec<ShellProfile> {
     let mut out = Vec::new();
-    let sysroot = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
+    let sysroot =
+        PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
 
     let pwsh = which("pwsh.exe").or_else(|| {
         let p = PathBuf::from(r"C:\Program Files\PowerShell\7\pwsh.exe");
         p.exists().then_some(p)
     });
     if let Some(p) = pwsh {
-        out.push(ShellProfile::new("pwsh", "PowerShell 7", p).args(&["-NoLogo"]).icon("powershell"));
+        out.push(
+            ShellProfile::new("pwsh", "PowerShell 7", p)
+                .args(&["-NoLogo"])
+                .icon("powershell"),
+        );
     }
 
     let winps = sysroot.join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
@@ -84,7 +89,10 @@ fn detect_windows() -> Vec<ShellProfile> {
         out.push(ShellProfile::new("cmd", "Command Prompt", cmd).icon("cmd"));
     }
 
-    for git in [r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files (x86)\Git\bin\bash.exe"] {
+    for git in [
+        r"C:\Program Files\Git\bin\bash.exe",
+        r"C:\Program Files (x86)\Git\bin\bash.exe",
+    ] {
         if Path::new(git).exists() {
             out.push(
                 ShellProfile::new("git-bash", "Git Bash", git)
@@ -131,7 +139,10 @@ fn wsl_distros(wsl: &Path) -> Vec<String> {
         .collect();
     String::from_utf16_lossy(&units)
         .lines()
-        .map(|l| l.trim_matches(|c: char| c.is_whitespace() || c == '\0').to_string())
+        .map(|l| {
+            l.trim_matches(|c: char| c.is_whitespace() || c == '\0')
+                .to_string()
+        })
         .filter(|l| !l.is_empty() && !l.starts_with("docker-desktop"))
         .collect()
 }
@@ -159,7 +170,11 @@ fn detect_unix() -> Vec<ShellProfile> {
             if matches!(name.as_str(), "nologin" | "false") || !seen.insert(name.clone()) {
                 return None;
             }
-            Some(ShellProfile::new(&name, &name, &p).args(&["-l"]).icon(&name))
+            Some(
+                ShellProfile::new(&name, &name, &p)
+                    .args(&["-l"])
+                    .icon(&name),
+            )
         })
         .collect()
 }

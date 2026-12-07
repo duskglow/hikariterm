@@ -74,10 +74,18 @@ pub enum AiEvent {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AppEvent {
     /// Where the request is going, shown in the panel.
-    Started { provider: String, model: String, local: bool },
+    Started {
+        provider: String,
+        model: String,
+        local: bool,
+    },
     /// Secrets masked before sending.
-    Redacted { count: usize },
-    Error { message: String },
+    Redacted {
+        count: usize,
+    },
+    Error {
+        message: String,
+    },
     Cancelled,
 }
 
@@ -92,7 +100,12 @@ pub struct AskRequest {
 
 /// Starts an answer and returns its id; events arrive on `on_event`.
 #[tauri::command]
-pub fn ai_ask(app: AppHandle, state: State<'_, AppState>, request: AskRequest, on_event: Channel<AiEvent>) -> CmdResult<u64> {
+pub fn ai_ask(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: AskRequest,
+    on_event: Channel<AiEvent>,
+) -> CmdResult<u64> {
     let (provider, redact_cloud, redact_local) = {
         let config = state.config.lock();
         let ai = &config.ai;
@@ -117,7 +130,10 @@ pub fn ai_ask(app: AppHandle, state: State<'_, AppState>, request: AskRequest, o
     let mut messages = request.messages;
     let mut masked = 0;
     if (local && redact_local) || (!local && redact_cloud) {
-        for m in messages.iter_mut().filter(|m| m.role == hikari_llm::Role::User) {
+        for m in messages
+            .iter_mut()
+            .filter(|m| m.role == hikari_llm::Role::User)
+        {
             let (text, n) = redact::redact(&m.content);
             m.content = text;
             masked += n;
@@ -141,11 +157,16 @@ pub fn ai_ask(app: AppHandle, state: State<'_, AppState>, request: AskRequest, o
     }
 
     tauri::async_runtime::spawn(async move {
-        let result = hikari_llm::chat(&cfg, SYSTEM_PROMPT, &messages, &cancel, &mut |e| send(AiEvent::Stream(e))).await;
+        let result = hikari_llm::chat(&cfg, SYSTEM_PROMPT, &messages, &cancel, &mut |e| {
+            send(AiEvent::Stream(e))
+        })
+        .await;
         match result {
             Ok(()) => {}
             Err(LlmError::Cancelled) => send(AiEvent::App(AppEvent::Cancelled)),
-            Err(e) => send(AiEvent::App(AppEvent::Error { message: e.to_string() })),
+            Err(e) => send(AiEvent::App(AppEvent::Error {
+                message: e.to_string(),
+            })),
         }
         app.state::<AppState>().ai.cancels.lock().remove(&id);
     });
@@ -163,7 +184,9 @@ pub fn ai_cancel(state: State<'_, AppState>, id: u64) {
 /// edited on the settings page, which may not be saved yet.
 #[tauri::command]
 pub async fn ai_list_models(provider: AiProvider) -> CmdResult<Vec<String>> {
-    hikari_llm::list_models(&provider_config(&provider)?).await.map_err(|e| e.to_string())
+    hikari_llm::list_models(&provider_config(&provider)?)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

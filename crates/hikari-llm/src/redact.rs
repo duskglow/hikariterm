@@ -87,13 +87,31 @@ mod tests {
 
     #[test]
     fn masks_common_secrets() {
-        assert_eq!(masked("export AWS_SECRET_ACCESS_KEY=abcd1234efgh5678"), "export AWS_SECRET_ACCESS_KEY=[REDACTED]");
+        assert_eq!(
+            masked("export AWS_SECRET_ACCESS_KEY=abcd1234efgh5678"),
+            "export AWS_SECRET_ACCESS_KEY=[REDACTED]"
+        );
         assert_eq!(masked("password: hunter2!!"), "password: [REDACTED]");
-        assert_eq!(masked(r#"{"api_key": "abc123def456"}"#), r#"{"api_key": "[REDACTED]"}"#);
-        assert_eq!(masked("Authorization: Bearer abcdefghijklmnop1234"), "Authorization: Bearer [REDACTED]");
-        assert_eq!(masked("git clone https://me:s3cr3tpass@github.com/x/y"), "git clone https://me:[REDACTED]@github.com/x/y");
-        assert_eq!(masked("key AKIAIOSFODNN7EXAMPLE used"), "key [REDACTED] used");
-        assert_eq!(masked("Server=db;User Id=sa;Password=P@ss;"), "Server=db;User Id=sa;Password=[REDACTED];");
+        assert_eq!(
+            masked(r#"{"api_key": "abc123def456"}"#),
+            r#"{"api_key": "[REDACTED]"}"#
+        );
+        assert_eq!(
+            masked("Authorization: Bearer abcdefghijklmnop1234"),
+            "Authorization: Bearer [REDACTED]"
+        );
+        assert_eq!(
+            masked("git clone https://me:s3cr3tpass@github.com/x/y"),
+            "git clone https://me:[REDACTED]@github.com/x/y"
+        );
+        assert_eq!(
+            masked("key AKIAIOSFODNN7EXAMPLE used"),
+            "key [REDACTED] used"
+        );
+        assert_eq!(
+            masked("Server=db;User Id=sa;Password=P@ss;"),
+            "Server=db;User Id=sa;Password=[REDACTED];"
+        );
         assert!(masked("ghp_abcdefghijklmnopqrstuvwxyz0123456789").contains(MASK));
         assert!(masked("sk-ant-api03-abcdefghijklmnopqrstuvwxyz").starts_with(MASK));
         let pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk\n-----END OPENSSH PRIVATE KEY-----";
@@ -103,7 +121,8 @@ mod tests {
 
     #[test]
     fn counts_and_leaves_ordinary_text_alone() {
-        let text = "error: connection refused on port 5432\nls -la /var/log\nThe password prompt appeared";
+        let text =
+            "error: connection refused on port 5432\nls -la /var/log\nThe password prompt appeared";
         let (out, n) = redact(text);
         assert_eq!(out, text);
         assert_eq!(n, 0);

@@ -20,14 +20,21 @@ impl Captured {
     fn header(&self, name: &str) -> Option<String> {
         self.head.lines().find_map(|l| {
             let (k, v) = l.split_once(':')?;
-            k.trim().eq_ignore_ascii_case(name).then(|| v.trim().to_string())
+            k.trim()
+                .eq_ignore_ascii_case(name)
+                .then(|| v.trim().to_string())
         })
     }
 }
 
 /// Serves one request with `status` and `body`, optionally holding the
 /// connection open afterwards. Returns the base URL and the captured request.
-async fn serve(status: u16, content_type: &str, body: String, hold: bool) -> (String, oneshot::Receiver<Captured>) {
+async fn serve(
+    status: u16,
+    content_type: &str,
+    body: String,
+    hold: bool,
+) -> (String, oneshot::Receiver<Captured>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let (tx, rx) = oneshot::channel();
@@ -45,14 +52,22 @@ async fn serve(status: u16, content_type: &str, body: String, hold: bool) -> (St
         };
         let len: usize = head
             .lines()
-            .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap()))
+            .find_map(|l| {
+                l.to_ascii_lowercase()
+                    .strip_prefix("content-length:")
+                    .map(|v| v.trim().parse().unwrap())
+            })
             .unwrap_or(0);
         while buf.len() < body_start + len {
             let n = sock.read(&mut tmp).await.unwrap();
             buf.extend_from_slice(&tmp[..n]);
         }
-        let req_body = serde_json::from_slice(&buf[body_start..body_start + len]).unwrap_or(Value::Null);
-        let _ = tx.send(Captured { head, body: req_body });
+        let req_body =
+            serde_json::from_slice(&buf[body_start..body_start + len]).unwrap_or(Value::Null);
+        let _ = tx.send(Captured {
+            head,
+            body: req_body,
+        });
         let reply = format!("HTTP/1.1 {status} X\r\nContent-Type: {content_type}\r\nConnection: close\r\n\r\n{body}");
         sock.write_all(reply.as_bytes()).await.unwrap();
         if hold {
@@ -63,7 +78,10 @@ async fn serve(status: u16, content_type: &str, body: String, hold: bool) -> (St
 }
 
 fn sse(events: &[(&str, Value)]) -> String {
-    events.iter().map(|(e, d)| format!("event: {e}\ndata: {d}\n\n")).collect()
+    events
+        .iter()
+        .map(|(e, d)| format!("event: {e}\ndata: {d}\n\n"))
+        .collect()
 }
 
 fn cfg(kind: ProviderKind, base: &str, model: &str) -> ProviderConfig {
@@ -79,8 +97,18 @@ fn cfg(kind: ProviderKind, base: &str, model: &str) -> ProviderConfig {
 
 async fn run(cfg: &ProviderConfig) -> (Result<(), LlmError>, Vec<StreamEvent>) {
     let mut events = Vec::new();
-    let msgs = [ChatMessage { role: Role::User, content: "What does this error mean?".into() }];
-    let r = chat(cfg, "You are a terminal assistant.", &msgs, &CancellationToken::new(), &mut |e| events.push(e)).await;
+    let msgs = [ChatMessage {
+        role: Role::User,
+        content: "What does this error mean?".into(),
+    }];
+    let r = chat(
+        cfg,
+        "You are a terminal assistant.",
+        &msgs,
+        &CancellationToken::new(),
+        &mut |e| events.push(e),
+    )
+    .await;
     (r, events)
 }
 
@@ -97,12 +125,30 @@ fn text(events: &[StreamEvent]) -> String {
 #[tokio::test]
 async fn anthropic_request_shape_and_stream() {
     let body = sse(&[
-        ("message_start", serde_json::json!({"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":42}}})),
-        ("content_block_start", serde_json::json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}})),
-        ("content_block_start", serde_json::json!({"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}})),
-        ("content_block_delta", serde_json::json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"It means "}})),
-        ("content_block_delta", serde_json::json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"the port is in use."}})),
-        ("message_delta", serde_json::json!({"type":"message_delta","delta":{"stop_reason":"end_turn","stop_details":null},"usage":{"output_tokens":9}})),
+        (
+            "message_start",
+            serde_json::json!({"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":42}}}),
+        ),
+        (
+            "content_block_start",
+            serde_json::json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}),
+        ),
+        (
+            "content_block_start",
+            serde_json::json!({"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}),
+        ),
+        (
+            "content_block_delta",
+            serde_json::json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"It means "}}),
+        ),
+        (
+            "content_block_delta",
+            serde_json::json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"the port is in use."}}),
+        ),
+        (
+            "message_delta",
+            serde_json::json!({"type":"message_delta","delta":{"stop_reason":"end_turn","stop_details":null},"usage":{"output_tokens":9}}),
+        ),
         ("message_stop", serde_json::json!({"type":"message_stop"})),
     ]);
     let (base, req) = serve(200, "text/event-stream", body, false).await;
@@ -112,18 +158,33 @@ async fn anthropic_request_shape_and_stream() {
     r.unwrap();
 
     assert_eq!(text(&events), "It means the port is in use.");
-    assert_eq!(events[0], StreamEvent::Model { model: "claude-opus-5-5".into() });
+    assert_eq!(
+        events[0],
+        StreamEvent::Model {
+            model: "claude-opus-5-5".into()
+        }
+    );
     assert!(events.contains(&StreamEvent::Thinking));
     assert_eq!(
         events.last(),
-        Some(&StreamEvent::Done { stop_reason: Some("end_turn".into()), input_tokens: Some(42), output_tokens: Some(9) })
+        Some(&StreamEvent::Done {
+            stop_reason: Some("end_turn".into()),
+            input_tokens: Some(42),
+            output_tokens: Some(9)
+        })
     );
 
     let req = req.await.unwrap();
     assert!(req.head.starts_with("POST /v1/messages "));
     assert_eq!(req.header("x-api-key").as_deref(), Some("test-key"));
-    assert_eq!(req.header("anthropic-version").as_deref(), Some("2026-10-21"));
-    assert_eq!(req.header("anthropic-beta").as_deref(), Some("server-side-fallback-2026-07-01"));
+    assert_eq!(
+        req.header("anthropic-version").as_deref(),
+        Some("2026-10-21")
+    );
+    assert_eq!(
+        req.header("anthropic-beta").as_deref(),
+        Some("server-side-fallback-2026-07-01")
+    );
     let b = &req.body;
     assert_eq!(b["model"], "claude-opus-5-5");
     assert_eq!(b["stream"], true);
@@ -132,7 +193,10 @@ async fn anthropic_request_shape_and_stream() {
     assert_eq!(b["output_config"]["effort"], "low");
     assert_eq!(b["cache_control"]["type"], "ephemeral");
     assert_eq!(b["system"], "You are a terminal assistant.");
-    assert!(b.get("thinking").is_none(), "Opus 5.5 thinks adaptively by default");
+    assert!(
+        b.get("thinking").is_none(),
+        "Opus 5.5 thinks adaptively by default"
+    );
     assert_eq!(b["messages"][0]["role"], "user");
 }
 
@@ -140,7 +204,10 @@ async fn anthropic_request_shape_and_stream() {
 async fn anthropic_without_fallback_support_sends_neither_beta_nor_fallbacks() {
     let body = sse(&[("message_stop", serde_json::json!({"type":"message_stop"}))]);
     let (base, req) = serve(200, "text/event-stream", body, false).await;
-    run(&cfg(ProviderKind::Anthropic, &base, "claude-haiku-5-5")).await.0.unwrap();
+    run(&cfg(ProviderKind::Anthropic, &base, "claude-haiku-5-5"))
+        .await
+        .0
+        .unwrap();
     let req = req.await.unwrap();
     assert_eq!(req.header("anthropic-beta"), None);
     assert!(req.body.get("fallbacks").is_none());
@@ -150,33 +217,59 @@ async fn anthropic_without_fallback_support_sends_neither_beta_nor_fallbacks() {
 #[tokio::test]
 async fn anthropic_fallback_and_refusal() {
     let body = sse(&[
-        ("message_start", serde_json::json!({"type":"message_start","message":{"model":"claude-opus-5-5"}})),
-        ("content_block_start", serde_json::json!({"type":"content_block_start","index":0,"content_block":{"type":"fallback","from":{"model":"claude-opus-5-5"},"to":{"model":"claude-opus-5"}}})),
-        ("message_delta", serde_json::json!({"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"Declined."}}})),
+        (
+            "message_start",
+            serde_json::json!({"type":"message_start","message":{"model":"claude-opus-5-5"}}),
+        ),
+        (
+            "content_block_start",
+            serde_json::json!({"type":"content_block_start","index":0,"content_block":{"type":"fallback","from":{"model":"claude-opus-5-5"},"to":{"model":"claude-opus-5"}}}),
+        ),
+        (
+            "message_delta",
+            serde_json::json!({"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"Declined."}}}),
+        ),
         ("message_stop", serde_json::json!({"type":"message_stop"})),
     ]);
     let (base, _req) = serve(200, "text/event-stream", body, false).await;
     let (r, events) = run(&cfg(ProviderKind::Anthropic, &base, "claude-opus-5-5")).await;
     r.unwrap();
-    assert!(events.contains(&StreamEvent::Fallback { from: "claude-opus-5-5".into(), to: "claude-opus-5".into() }));
-    assert!(events.contains(&StreamEvent::Model { model: "claude-opus-5".into() }));
-    assert!(events.contains(&StreamEvent::Refusal { category: Some("cyber".into()), explanation: Some("Declined.".into()) }));
+    assert!(events.contains(&StreamEvent::Fallback {
+        from: "claude-opus-5-5".into(),
+        to: "claude-opus-5".into()
+    }));
+    assert!(events.contains(&StreamEvent::Model {
+        model: "claude-opus-5".into()
+    }));
+    assert!(events.contains(&StreamEvent::Refusal {
+        category: Some("cyber".into()),
+        explanation: Some("Declined.".into())
+    }));
 }
 
 #[tokio::test]
 async fn anthropic_http_error_is_readable() {
-    let body = r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#.to_string();
+    let body =
+        r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#
+            .to_string();
     let (base, _req) = serve(401, "application/json", body, false).await;
     let (r, _) = run(&cfg(ProviderKind::Anthropic, &base, "claude-opus-5-5")).await;
     match r {
-        Err(LlmError::Api { status: 401, message }) => assert!(message.starts_with("invalid x-api-key"), "{message}"),
+        Err(LlmError::Api {
+            status: 401,
+            message,
+        }) => assert!(message.starts_with("invalid x-api-key"), "{message}"),
         other => panic!("{other:?}"),
     }
 }
 
 #[tokio::test]
 async fn anthropic_requires_a_key() {
-    let mut c = cfg(ProviderKind::Anthropic, "http://127.0.0.1:9", "claude-opus-5-5");
+    let mut c = cfg(
+        ProviderKind::Anthropic,
+        "http://127.0.0.1:9",
+        "claude-opus-5-5",
+    );
     c.api_key = None;
     assert!(matches!(run(&c).await.0, Err(LlmError::Config(_))));
 }
@@ -191,13 +284,23 @@ async fn openai_compatible_stream() {
     let mut body: String = chunks.iter().map(|c| format!("data: {c}\n\n")).collect();
     body.push_str("data: [DONE]\n\n");
     let (base, req) = serve(200, "text/event-stream", body, false).await;
-    let (r, events) = run(&cfg(ProviderKind::OpenAi, &format!("{base}/v1"), "gpt-test")).await;
+    let (r, events) = run(&cfg(
+        ProviderKind::OpenAi,
+        &format!("{base}/v1"),
+        "gpt-test",
+    ))
+    .await;
     r.unwrap();
     assert_eq!(text(&events), "Use lsof -i :8080");
-    assert!(matches!(events.last(), Some(StreamEvent::Done { stop_reason: Some(s), .. }) if s == "stop"));
+    assert!(
+        matches!(events.last(), Some(StreamEvent::Done { stop_reason: Some(s), .. }) if s == "stop")
+    );
     let req = req.await.unwrap();
     assert!(req.head.starts_with("POST /v1/chat/completions "));
-    assert_eq!(req.header("authorization").as_deref(), Some("Bearer test-key"));
+    assert_eq!(
+        req.header("authorization").as_deref(),
+        Some("Bearer test-key")
+    );
     assert_eq!(req.body["messages"][0]["role"], "system");
     assert_eq!(req.body["messages"][1]["role"], "user");
 }
@@ -216,7 +319,11 @@ async fn ollama_ndjson_stream() {
     assert_eq!(text(&events), "It failed.");
     assert_eq!(
         events.last(),
-        Some(&StreamEvent::Done { stop_reason: Some("stop".into()), input_tokens: Some(30), output_tokens: Some(4) })
+        Some(&StreamEvent::Done {
+            stop_reason: Some("stop".into()),
+            input_tokens: Some(30),
+            output_tokens: Some(4)
+        })
     );
     let req = req.await.unwrap();
     assert!(req.head.starts_with("POST /api/chat "));
@@ -235,8 +342,15 @@ async fn cancel_stops_a_stream() {
         canceller.cancel();
     });
     let mut got = Vec::new();
-    let msgs = [ChatMessage { role: Role::User, content: "hi".into() }];
-    let r = tokio::time::timeout(Duration::from_secs(5), chat(&c, "s", &msgs, &cancel, &mut |e| got.push(e))).await;
+    let msgs = [ChatMessage {
+        role: Role::User,
+        content: "hi".into(),
+    }];
+    let r = tokio::time::timeout(
+        Duration::from_secs(5),
+        chat(&c, "s", &msgs, &cancel, &mut |e| got.push(e)),
+    )
+    .await;
     assert!(matches!(r, Ok(Err(LlmError::Cancelled))));
     assert_eq!(text(&got), "partial");
 }

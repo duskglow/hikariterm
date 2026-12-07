@@ -22,7 +22,8 @@ pub fn endpoint_name() -> String {
     }
     #[cfg(not(windows))]
     {
-        let dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| std::env::temp_dir().display().to_string());
+        let dir = std::env::var("XDG_RUNTIME_DIR")
+            .unwrap_or_else(|_| std::env::temp_dir().display().to_string());
         let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
         format!("{dir}/hikariterm-mcp-{user}.sock")
     }
@@ -46,7 +47,10 @@ where
 
 /// Accepts connections until `cancel` fires. Each connection gets its own
 /// [`McpServer`] and therefore its own permissions.
-pub async fn serve_local<B: Backend>(backend: Arc<B>, cancel: CancellationToken) -> std::io::Result<()> {
+pub async fn serve_local<B: Backend>(
+    backend: Arc<B>,
+    cancel: CancellationToken,
+) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         windows_pipe::serve(backend, cancel).await
@@ -128,7 +132,12 @@ mod windows_pipe {
             let mut opts = ServerOptions::new();
             opts.first_pipe_instance(first).reject_remote_clients(true);
             // SAFETY: the attributes and descriptor outlive the call.
-            unsafe { opts.create_with_security_attributes_raw(name, &mut self.attributes as *mut _ as *mut c_void) }
+            unsafe {
+                opts.create_with_security_attributes_raw(
+                    name,
+                    &mut self.attributes as *mut _ as *mut c_void,
+                )
+            }
         }
     }
 
@@ -142,7 +151,10 @@ mod windows_pipe {
     // The descriptor is only read by the OS during CreateNamedPipe.
     unsafe impl Send for Security {}
 
-    pub async fn serve<B: Backend>(backend: Arc<B>, cancel: CancellationToken) -> std::io::Result<()> {
+    pub async fn serve<B: Backend>(
+        backend: Arc<B>,
+        cancel: CancellationToken,
+    ) -> std::io::Result<()> {
         let name = endpoint_name();
         let mut security = Security::new()?;
         // `first` refuses to start if another process already owns the name,

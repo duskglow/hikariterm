@@ -36,7 +36,11 @@ pub(crate) async fn api_error(resp: reqwest::Response) -> LlmError {
         })
         .unwrap_or_else(|| {
             let t = body.trim();
-            if t.is_empty() { "the provider returned an error".to_string() } else { t.chars().take(300).collect() }
+            if t.is_empty() {
+                "the provider returned an error".to_string()
+            } else {
+                t.chars().take(300).collect()
+            }
         });
     let hint = match status {
         401 | 403 => " Check the API key in Settings › AI assistant.",

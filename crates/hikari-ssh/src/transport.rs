@@ -96,11 +96,15 @@ impl Transport for SshTransport {
     }
 
     fn write(&self, data: &[u8]) -> Result<()> {
-        self.tx.send(Command::Data(data.to_vec())).map_err(|_| CoreError::Closed)
+        self.tx
+            .send(Command::Data(data.to_vec()))
+            .map_err(|_| CoreError::Closed)
     }
 
     fn resize(&self, cols: u16, rows: u16) -> Result<()> {
-        self.tx.send(Command::Resize(cols, rows)).map_err(|_| CoreError::Closed)
+        self.tx
+            .send(Command::Resize(cols, rows))
+            .map_err(|_| CoreError::Closed)
     }
 
     fn close(&self) -> Result<()> {

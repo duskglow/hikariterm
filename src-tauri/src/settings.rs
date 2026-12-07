@@ -31,7 +31,11 @@ pub fn get_settings(state: State<'_, AppState>) -> SettingsSnapshot {
 }
 
 #[tauri::command]
-pub fn save_config(app: tauri::AppHandle, state: State<'_, AppState>, config: Config) -> Result<(), String> {
+pub fn save_config(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    config: Config,
+) -> Result<(), String> {
     if let Some(store) = &state.store {
         store.save_config(&config).map_err(|e| e.to_string())?;
     }
@@ -81,7 +85,11 @@ pub fn find_profile(state: &AppState, id: &str) -> Option<ShellProfile> {
             command: p.command.clone(),
             args: p.args.clone(),
             cwd: p.cwd.clone(),
-            env: p.env.iter().map(|e| (e.name.clone(), e.value.clone())).collect(),
+            env: p
+                .env
+                .iter()
+                .map(|e| (e.name.clone(), e.value.clone()))
+                .collect(),
             icon: None,
         });
     }

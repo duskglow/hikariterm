@@ -61,9 +61,22 @@ struct Servers {
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum Approval {
-    Connect { client: String, transport: &'static str },
-    Read { client: String, session: String, minutes: u32 },
-    Write { client: String, session: String, text: String, enter: bool, minutes: u32 },
+    Connect {
+        client: String,
+        transport: &'static str,
+    },
+    Read {
+        client: String,
+        session: String,
+        minutes: u32,
+    },
+    Write {
+        client: String,
+        session: String,
+        text: String,
+        enter: bool,
+        minutes: u32,
+    },
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -125,9 +138,19 @@ impl AppBackend {
         let _ = self.app.emit("mcp-state", snapshot(&self.state()));
     }
 
-    fn audit(&self, client: &Client, action: &str, session: Option<String>, outcome: &str, detail: Option<String>) {
+    fn audit(
+        &self,
+        client: &Client,
+        action: &str,
+        session: Option<String>,
+        outcome: &str,
+        detail: Option<String>,
+    ) {
         let entry = AuditEntry {
-            time: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
+            time: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0),
             client: client.name.clone(),
             connection: client.connection,
             action: action.into(),
@@ -139,7 +162,11 @@ impl AppBackend {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
             if let Ok(line) = serde_json::to_string(&entry) {
                 let _ = writeln!(f, "{line}");
             }
@@ -149,8 +176,13 @@ impl AppBackend {
 
     async fn ask(&self, approval: Approval) -> Decision {
         let state = self.state();
-        let answer = state.prompts.ask_ui(&self.app, "mcp-prompt", approval, APPROVAL_TIMEOUT).await;
-        answer.and_then(|v| serde_json::from_value(v).ok()).unwrap_or(Decision::Deny)
+        let answer = state
+            .prompts
+            .ask_ui(&self.app, "mcp-prompt", approval, APPROVAL_TIMEOUT)
+            .await;
+        answer
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or(Decision::Deny)
     }
 
     fn session_title(&self, id: SessionId) -> Result<String, ToolError> {
@@ -158,18 +190,33 @@ impl AppBackend {
             .sessions
             .get(id)
             .map(|s| format!("{} (session {id})", s.title.read()))
-            .map_err(|_| ToolError::Invalid(format!("there is no session {id}; call list_sessions")))
+            .map_err(|_| {
+                ToolError::Invalid(format!("there is no session {id}; call list_sessions"))
+            })
     }
 
     /// The user must have let this connection in.
     async fn ensure_connected(&self, client: &Client) -> Result<(), ToolError> {
-        if self.state().mcp.approved.lock().contains(&client.connection) {
+        if self
+            .state()
+            .mcp
+            .approved
+            .lock()
+            .contains(&client.connection)
+        {
             return Ok(());
         }
-        let decision = self.ask(Approval::Connect { client: client.name.clone(), transport: client.transport }).await;
+        let decision = self
+            .ask(Approval::Connect {
+                client: client.name.clone(),
+                transport: client.transport,
+            })
+            .await;
         if decision == Decision::Deny {
             self.audit(client, "connect", None, "denied", None);
-            return Err(ToolError::Denied("the user did not allow this connection".into()));
+            return Err(ToolError::Denied(
+                "the user did not allow this connection".into(),
+            ));
         }
         self.state().mcp.approved.lock().insert(client.connection);
         self.audit(client, "connect", None, "allowed", None);
@@ -177,14 +224,32 @@ impl AppBackend {
         Ok(())
     }
 
-    async fn ensure_read(&self, client: &Client, session: SessionId, action: &str) -> Result<String, ToolError> {
+    async fn ensure_read(
+        &self,
+        client: &Client,
+        session: SessionId,
+        action: &str,
+    ) -> Result<String, ToolError> {
         self.ensure_connected(client).await?;
         let title = self.session_title(session)?;
         let key = (client.connection, session);
-        let granted = self.state().mcp.read_until.lock().get(&key).is_some_and(|t| *t > Instant::now());
+        let granted = self
+            .state()
+            .mcp
+            .read_until
+            .lock()
+            .get(&key)
+            .is_some_and(|t| *t > Instant::now());
         if !granted {
             let minutes = self.settings().read_minutes.max(1);
-            match self.ask(Approval::Read { client: client.name.clone(), session: title.clone(), minutes }).await {
+            match self
+                .ask(Approval::Read {
+                    client: client.name.clone(),
+                    session: title.clone(),
+                    minutes,
+                })
+                .await
+            {
                 Decision::Deny => {
                     self.audit(client, action, Some(title.clone()), "denied", None);
                     return Err(ToolError::Denied(format!("reading {title}")));
@@ -199,7 +264,11 @@ impl AppBackend {
         }
         let _ = self.app.emit(
             "mcp-activity",
-            Activity { session_id: session, kind: "read", client: client.name.clone() },
+            Activity {
+                session_id: session,
+                kind: "read",
+                client: client.name.clone(),
+            },
         );
         Ok(title)
     }
@@ -216,7 +285,15 @@ impl AppBackend {
         let state = self.state();
         let from_ui = state
             .prompts
-            .ask_ui(&self.app, "mcp-read", ReadRequest { session_id: session, lines }, READ_TIMEOUT)
+            .ask_ui(
+                &self.app,
+                "mcp-read",
+                ReadRequest {
+                    session_id: session,
+                    lines,
+                },
+                READ_TIMEOUT,
+            )
             .await
             .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok());
         match from_ui {
@@ -237,7 +314,10 @@ impl AppBackend {
         }
         let (masked, n) = hikari_llm::redact::redact(&text);
         if n > 0 {
-            format!("{masked}\n[HikariTerm masked {n} likely secret{} in this output]", if n == 1 { "" } else { "s" })
+            format!(
+                "{masked}\n[HikariTerm masked {n} likely secret{} in this output]",
+                if n == 1 { "" } else { "s" }
+            )
         } else {
             masked
         }
@@ -247,8 +327,18 @@ impl AppBackend {
 #[async_trait]
 impl Backend for AppBackend {
     fn connected(&self, client: &Client) {
-        self.state().mcp.connections.lock().insert(client.connection, client.clone());
-        self.audit(client, "handshake", None, "connected", Some(format!("{} {}", client.name, client.version)));
+        self.state()
+            .mcp
+            .connections
+            .lock()
+            .insert(client.connection, client.clone());
+        self.audit(
+            client,
+            "handshake",
+            None,
+            "connected",
+            Some(format!("{} {}", client.name, client.version)),
+        );
         self.emit_snapshot();
     }
 
@@ -256,9 +346,21 @@ impl Backend for AppBackend {
         let state = self.state();
         let client = state.mcp.connections.lock().remove(&connection);
         state.mcp.approved.lock().remove(&connection);
-        state.mcp.read_until.lock().retain(|(c, _), _| *c != connection);
-        state.mcp.write_until.lock().retain(|(c, _), _| *c != connection);
-        state.mcp.last_typed.lock().retain(|(c, _), _| *c != connection);
+        state
+            .mcp
+            .read_until
+            .lock()
+            .retain(|(c, _), _| *c != connection);
+        state
+            .mcp
+            .write_until
+            .lock()
+            .retain(|(c, _), _| *c != connection);
+        state
+            .mcp
+            .last_typed
+            .lock()
+            .retain(|(c, _), _| *c != connection);
         if let Some(client) = client {
             self.audit(&client, "disconnect", None, "closed", None);
         }
@@ -273,18 +375,40 @@ impl Backend for AppBackend {
             .sessions
             .list()
             .into_iter()
-            .map(|s| SessionSummary { id: s.id, title: s.title, kind: s.kind.into(), alive: s.alive })
+            .map(|s| SessionSummary {
+                id: s.id,
+                title: s.title,
+                kind: s.kind.into(),
+                alive: s.alive,
+            })
             .collect())
     }
 
-    async fn read_session(&self, client: &Client, session: u64, lines: usize) -> Result<String, ToolError> {
+    async fn read_session(
+        &self,
+        client: &Client,
+        session: u64,
+        lines: usize,
+    ) -> Result<String, ToolError> {
         let title = self.ensure_read(client, session, "read_session").await?;
         let text = self.prepare(&self.session_lines(session, lines).await);
-        self.audit(client, "read_session", Some(title), "allowed", Some(format!("{lines} lines")));
+        self.audit(
+            client,
+            "read_session",
+            Some(title),
+            "allowed",
+            Some(format!("{lines} lines")),
+        );
         Ok(text)
     }
 
-    async fn search_session(&self, client: &Client, session: u64, pattern: &str, max: usize) -> Result<String, ToolError> {
+    async fn search_session(
+        &self,
+        client: &Client,
+        session: u64,
+        pattern: &str,
+        max: usize,
+    ) -> Result<String, ToolError> {
         let title = self.ensure_read(client, session, "search_session").await?;
         let needle = pattern.to_lowercase();
         let lines = self.session_lines(session, 10_000).await;
@@ -296,9 +420,17 @@ impl Backend for AppBackend {
             .map(|(i, l)| format!("{:>6}: {l}", i + 1))
             .take(max)
             .collect();
-        self.audit(client, "search_session", Some(title), "allowed", Some(format!("{pattern:?}: {} hits", hits.len())));
+        self.audit(
+            client,
+            "search_session",
+            Some(title),
+            "allowed",
+            Some(format!("{pattern:?}: {} hits", hits.len())),
+        );
         if hits.is_empty() {
-            return Ok(format!("No lines contain {pattern:?} (searched the last {total} lines)."));
+            return Ok(format!(
+                "No lines contain {pattern:?} (searched the last {total} lines)."
+            ));
         }
         Ok(self.prepare(&hits))
     }
@@ -318,14 +450,39 @@ impl Backend for AppBackend {
             let recent = self.session_lines(session, lines).await;
             // Skip the echo of what this client just typed: the command line
             // itself would contain the pattern before any output appears.
-            let typed = self.state().mcp.last_typed.lock().get(&(client.connection, session)).cloned();
-            let echo = |l: &str| typed.as_deref().is_some_and(|t| !t.is_empty() && l.contains(t));
-            if recent.iter().any(|l| !echo(l) && l.to_lowercase().contains(&needle)) {
-                self.audit(client, "wait_for_output", Some(title), "allowed", Some(format!("{pattern:?} found")));
+            let typed = self
+                .state()
+                .mcp
+                .last_typed
+                .lock()
+                .get(&(client.connection, session))
+                .cloned();
+            let echo = |l: &str| {
+                typed
+                    .as_deref()
+                    .is_some_and(|t| !t.is_empty() && l.contains(t))
+            };
+            if recent
+                .iter()
+                .any(|l| !echo(l) && l.to_lowercase().contains(&needle))
+            {
+                self.audit(
+                    client,
+                    "wait_for_output",
+                    Some(title),
+                    "allowed",
+                    Some(format!("{pattern:?} found")),
+                );
                 return Ok(self.prepare(&recent));
             }
             if Instant::now() >= deadline {
-                self.audit(client, "wait_for_output", Some(title), "allowed", Some(format!("{pattern:?} timed out")));
+                self.audit(
+                    client,
+                    "wait_for_output",
+                    Some(title),
+                    "allowed",
+                    Some(format!("{pattern:?} timed out")),
+                );
                 return Ok(format!(
                     "{pattern:?} did not appear within {timeout_secs}s. Latest output:\n{}",
                     self.prepare(&recent)
@@ -335,10 +492,22 @@ impl Backend for AppBackend {
         }
     }
 
-    async fn send_input(&self, client: &Client, session: u64, text: &str, enter: bool) -> Result<String, ToolError> {
+    async fn send_input(
+        &self,
+        client: &Client,
+        session: u64,
+        text: &str,
+        enter: bool,
+    ) -> Result<String, ToolError> {
         let settings = self.settings();
         if !settings.allow_write {
-            self.audit(client, "send_input", None, "blocked", Some("write access is off".into()));
+            self.audit(
+                client,
+                "send_input",
+                None,
+                "blocked",
+                Some("write access is off".into()),
+            );
             return Err(ToolError::NotAllowed(
                 "Typing into sessions is turned off. The user can allow it in HikariTerm › Settings › Claude & MCP; \
                  until then, suggest the command for the user to run."
@@ -348,16 +517,34 @@ impl Backend for AppBackend {
         self.ensure_connected(client).await?;
         let title = self.session_title(session)?;
         let key = (client.connection, session);
-        let granted = self.state().mcp.write_until.lock().get(&key).is_some_and(|t| *t > Instant::now());
+        let granted = self
+            .state()
+            .mcp
+            .write_until
+            .lock()
+            .get(&key)
+            .is_some_and(|t| *t > Instant::now());
         let shown: String = text.chars().take(2000).collect();
         if !granted {
             let minutes = settings.write_minutes.max(1);
             match self
-                .ask(Approval::Write { client: client.name.clone(), session: title.clone(), text: shown.clone(), enter, minutes })
+                .ask(Approval::Write {
+                    client: client.name.clone(),
+                    session: title.clone(),
+                    text: shown.clone(),
+                    enter,
+                    minutes,
+                })
                 .await
             {
                 Decision::Deny => {
-                    self.audit(client, "send_input", Some(title.clone()), "denied", Some(shown));
+                    self.audit(
+                        client,
+                        "send_input",
+                        Some(title.clone()),
+                        "denied",
+                        Some(shown),
+                    );
                     return Err(ToolError::Denied(format!("typing into {title}")));
                 }
                 Decision::ForAWhile => {
@@ -368,22 +555,45 @@ impl Backend for AppBackend {
                 Decision::Once => {}
             }
         }
-        let s = self.state().sessions.get(session).map_err(|e| ToolError::Failed(e.to_string()))?;
+        let s = self
+            .state()
+            .sessions
+            .get(session)
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
         let mut bytes = text.as_bytes().to_vec();
         if enter {
             bytes.push(b'\r');
         }
-        s.transport.write(&bytes).map_err(|e| ToolError::Failed(e.to_string()))?;
+        s.transport
+            .write(&bytes)
+            .map_err(|e| ToolError::Failed(e.to_string()))?;
         // Long or multi-line input wraps or splits on screen; the last line
         // (up to 60 chars) is enough to recognise the echo.
         let tail = text.lines().last().unwrap_or("").trim();
-        let tail: String = tail.chars().rev().take(60).collect::<Vec<_>>().into_iter().rev().collect();
+        let tail: String = tail
+            .chars()
+            .rev()
+            .take(60)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
         self.state().mcp.last_typed.lock().insert(key, tail);
         let _ = self.app.emit(
             "mcp-activity",
-            Activity { session_id: session, kind: "write", client: client.name.clone() },
+            Activity {
+                session_id: session,
+                kind: "write",
+                client: client.name.clone(),
+            },
         );
-        self.audit(client, "send_input", Some(title.clone()), "allowed", Some(format!("{shown}{}", if enter { " ⏎" } else { "" })));
+        self.audit(
+            client,
+            "send_input",
+            Some(title.clone()),
+            "allowed",
+            Some(format!("{shown}{}", if enter { " ⏎" } else { "" })),
+        );
         Ok(format!(
             "Typed {} characters into {title}{}. Use read_session or wait_for_output to see the result.",
             text.chars().count(),
@@ -470,9 +680,16 @@ pub fn apply(app: &AppHandle) {
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(150)).await;
             let result = match http_token() {
-                Ok(token) => hikari_mcp::serve_http(backend, HttpOptions { port: settings.http_port, token }, cancel)
-                    .await
-                    .map_err(|e| e.to_string()),
+                Ok(token) => hikari_mcp::serve_http(
+                    backend,
+                    HttpOptions {
+                        port: settings.http_port,
+                        token,
+                    },
+                    cancel,
+                )
+                .await
+                .map_err(|e| e.to_string()),
                 Err(e) => Err(e),
             };
             let state = app2.state::<AppState>();
@@ -492,7 +709,9 @@ pub fn settings_changed(app: &AppHandle, old: &McpSettings, new: &McpSettings) {
         state.mcp.write_until.lock().clear();
         let _ = app.emit("mcp-state", snapshot(&state));
     }
-    if (old.enabled, old.http_enabled, old.http_port) != (new.enabled, new.http_enabled, new.http_port) {
+    if (old.enabled, old.http_enabled, old.http_port)
+        != (new.enabled, new.http_enabled, new.http_port)
+    {
         if !new.enabled {
             // Turning the server off also ends what was allowed.
             state.mcp.approved.lock().clear();
@@ -532,7 +751,11 @@ pub struct McpStatus {
 pub fn mcp_status(state: State<'_, AppState>) -> McpStatus {
     let settings = state.config.lock().mcp.clone();
     let servers = state.mcp.servers.lock();
-    let exe = if cfg!(windows) { "hikariterm-mcp.exe" } else { "hikariterm-mcp" };
+    let exe = if cfg!(windows) {
+        "hikariterm-mcp.exe"
+    } else {
+        "hikariterm-mcp"
+    };
     let bridge = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join(exe)))

@@ -25,7 +25,8 @@ fn endpoint_name() -> String {
     }
     #[cfg(not(windows))]
     {
-        let dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| std::env::temp_dir().display().to_string());
+        let dir = std::env::var("XDG_RUNTIME_DIR")
+            .unwrap_or_else(|_| std::env::temp_dir().display().to_string());
         let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
         format!("{dir}/hikariterm-mcp-{user}.sock")
     }

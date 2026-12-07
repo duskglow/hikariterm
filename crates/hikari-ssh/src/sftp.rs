@@ -66,8 +66,20 @@ fn kind_of(t: FileType) -> EntryKind {
 }
 
 fn mode_string(mode: u32) -> String {
-    let bits = [(0o400, 'r'), (0o200, 'w'), (0o100, 'x'), (0o040, 'r'), (0o020, 'w'), (0o010, 'x'), (0o004, 'r'), (0o002, 'w'), (0o001, 'x')];
-    bits.iter().map(|&(b, c)| if mode & b != 0 { c } else { '-' }).collect()
+    let bits = [
+        (0o400, 'r'),
+        (0o200, 'w'),
+        (0o100, 'x'),
+        (0o040, 'r'),
+        (0o020, 'w'),
+        (0o010, 'x'),
+        (0o004, 'r'),
+        (0o002, 'w'),
+        (0o001, 'x'),
+    ];
+    bits.iter()
+        .map(|&(b, c)| if mode & b != 0 { c } else { '-' })
+        .collect()
 }
 
 /// Joins a remote directory and a name with exactly one '/'.
@@ -178,7 +190,12 @@ struct Item {
 fn walk_local(root: &Path) -> std::io::Result<(Vec<Item>, Vec<String>)> {
     let mut files = Vec::new();
     let mut dirs = Vec::new();
-    fn go(base: &Path, dir: &Path, files: &mut Vec<Item>, dirs: &mut Vec<String>) -> std::io::Result<()> {
+    fn go(
+        base: &Path,
+        dir: &Path,
+        files: &mut Vec<Item>,
+        dirs: &mut Vec<String>,
+    ) -> std::io::Result<()> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
             let path = entry.path();
@@ -194,7 +211,10 @@ fn walk_local(root: &Path) -> std::io::Result<(Vec<Item>, Vec<String>)> {
                 dirs.push(rel);
                 go(base, &path, files, dirs)?;
             } else if meta.is_file() {
-                files.push(Item { rel, size: meta.len() });
+                files.push(Item {
+                    rel,
+                    size: meta.len(),
+                });
             }
         }
         Ok(())
@@ -208,9 +228,17 @@ async fn walk_remote(sftp: &SftpSession, root: &str) -> Result<(Vec<Item>, Vec<S
     let mut dirs = Vec::new();
     let mut stack = vec![String::new()];
     while let Some(rel_dir) = stack.pop() {
-        let dir = if rel_dir.is_empty() { root.to_string() } else { join(root, &rel_dir) };
+        let dir = if rel_dir.is_empty() {
+            root.to_string()
+        } else {
+            join(root, &rel_dir)
+        };
         for e in list(sftp, &dir).await? {
-            let rel = if rel_dir.is_empty() { e.name.clone() } else { format!("{rel_dir}/{}", e.name) };
+            let rel = if rel_dir.is_empty() {
+                e.name.clone()
+            } else {
+                format!("{rel_dir}/{}", e.name)
+            };
             match e.kind {
                 EntryKind::Dir => {
                     dirs.push(rel.clone());
@@ -221,7 +249,10 @@ async fn walk_remote(sftp: &SftpSession, root: &str) -> Result<(Vec<Item>, Vec<S
                 EntryKind::Symlink => {
                     if let Ok(m) = sftp.metadata(join(root, &rel)).await {
                         if m.file_type() == FileType::File {
-                            files.push(Item { rel, size: m.size.unwrap_or(0) });
+                            files.push(Item {
+                                rel,
+                                size: m.size.unwrap_or(0),
+                            });
                         }
                     }
                 }
@@ -276,14 +307,18 @@ pub async fn upload(
     let is_dir = meta.is_dir();
 
     // A folder that already exists is merged into; its files follow the policy.
-    let exists = |n: String| async move { sftp.try_exists(join(remote_dir, &n)).await.unwrap_or(false) };
+    let exists =
+        |n: String| async move { sftp.try_exists(join(remote_dir, &n)).await.unwrap_or(false) };
     let target_name = if is_dir && policy != Conflict::Rename {
         name.clone()
     } else {
         match resolve_name(&name, policy, exists).await {
             Some(n) => n,
             None => {
-                progress(Progress { skipped: 1, ..Default::default() });
+                progress(Progress {
+                    skipped: 1,
+                    ..Default::default()
+                });
                 return Ok(None);
             }
         }
@@ -296,7 +331,13 @@ pub async fn upload(
             .await
             .map_err(|e| SshError::Protocol(e.to_string()))??
     } else {
-        (vec![Item { rel: String::new(), size: meta.len() }], Vec::new())
+        (
+            vec![Item {
+                rel: String::new(),
+                size: meta.len(),
+            }],
+            Vec::new(),
+        )
     };
 
     let mut p = Progress {
@@ -323,7 +364,10 @@ pub async fn upload(
             return Err(SshError::Cancelled);
         }
         let (src, dest) = if is_dir {
-            let src = item.rel.split('/').fold(local.to_path_buf(), |acc, part| acc.join(part));
+            let src = item
+                .rel
+                .split('/')
+                .fold(local.to_path_buf(), |acc, part| acc.join(part));
             let dir = join(&target, &parent_rel(&item.rel));
             let file = last_rel(&item.rel);
             let exists = |n: String| {
@@ -350,7 +394,9 @@ pub async fn upload(
 }
 
 fn parent_rel(rel: &str) -> String {
-    rel.rfind('/').map(|i| rel[..i].to_string()).unwrap_or_default()
+    rel.rfind('/')
+        .map(|i| rel[..i].to_string())
+        .unwrap_or_default()
 }
 
 fn last_rel(rel: &str) -> String {
@@ -407,7 +453,10 @@ pub async fn download(
         match resolve_name(&name, policy, exists).await {
             Some(n) => n,
             None => {
-                progress(Progress { skipped: 1, ..Default::default() });
+                progress(Progress {
+                    skipped: 1,
+                    ..Default::default()
+                });
                 return Ok(None);
             }
         }
@@ -417,7 +466,13 @@ pub async fn download(
     let (items, dirs) = if is_dir {
         walk_remote(sftp, remote).await?
     } else {
-        (vec![Item { rel: String::new(), size: meta.size.unwrap_or(0) }], Vec::new())
+        (
+            vec![Item {
+                rel: String::new(),
+                size: meta.size.unwrap_or(0),
+            }],
+            Vec::new(),
+        )
     };
     let mut p = Progress {
         total: items.iter().map(|i| i.size).sum(),
@@ -429,7 +484,11 @@ pub async fn download(
     if is_dir {
         tokio::fs::create_dir_all(&target).await?;
         for d in &dirs {
-            tokio::fs::create_dir_all(d.split('/').fold(target.clone(), |acc, part| acc.join(part))).await?;
+            tokio::fs::create_dir_all(
+                d.split('/')
+                    .fold(target.clone(), |acc, part| acc.join(part)),
+            )
+            .await?;
         }
     }
 
@@ -479,7 +538,9 @@ async fn copy_down(
     // Write to a temporary name so an interrupted download never looks complete.
     let partial = dest.with_file_name(format!(
         "{}.part",
-        dest.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
+        dest.file_name()
+            .map(|n| n.to_string_lossy())
+            .unwrap_or_default()
     ));
     let mut output = tokio::fs::File::create(&partial).await?;
     let mut buf = vec![0u8; CHUNK];

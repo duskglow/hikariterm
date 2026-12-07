@@ -19,7 +19,10 @@ mod transport;
 
 pub use client::{connect, ConnectContext, SshConnection, SshTarget};
 pub use error::SshError;
-pub use prompt::{HostKeyDecision, HostKeyPrompt, HostKeyStatus, KeyboardPrompt, Prompter, SecretAnswer, SecretKind, SecretPrompt};
+pub use prompt::{
+    HostKeyDecision, HostKeyPrompt, HostKeyStatus, KeyboardPrompt, Prompter, SecretAnswer,
+    SecretKind, SecretPrompt,
+};
 pub use transport::{SshTransport, TerminalRequest};
 
 /// Re-exported so callers do not need their own russh dependency.

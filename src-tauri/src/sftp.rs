@@ -83,8 +83,15 @@ pub async fn sftp_home(state: State<'_, AppState>, session_id: SessionId) -> Cmd
 }
 
 #[tauri::command]
-pub async fn sftp_list(state: State<'_, AppState>, session_id: SessionId, path: String) -> CmdResult<Vec<RemoteEntry>> {
-    with_sftp(&state, session_id, |s| async move { sftp::list(&s, &path).await }).await
+pub async fn sftp_list(
+    state: State<'_, AppState>,
+    session_id: SessionId,
+    path: String,
+) -> CmdResult<Vec<RemoteEntry>> {
+    with_sftp(&state, session_id, |s| async move {
+        sftp::list(&s, &path).await
+    })
+    .await
 }
 
 /// Which of `names` already exist in the remote folder `dir`.
@@ -115,25 +122,45 @@ pub fn local_existing(dir: String, names: Vec<String>) -> Vec<String> {
 }
 
 #[tauri::command]
-pub async fn sftp_mkdir(state: State<'_, AppState>, session_id: SessionId, path: String) -> CmdResult<()> {
+pub async fn sftp_mkdir(
+    state: State<'_, AppState>,
+    session_id: SessionId,
+    path: String,
+) -> CmdResult<()> {
     with_sftp(&state, session_id, |s| async move {
-        s.create_dir(&path).await.map_err(|e| SshError::Protocol(e.to_string()))
+        s.create_dir(&path)
+            .await
+            .map_err(|e| SshError::Protocol(e.to_string()))
     })
     .await
 }
 
 #[tauri::command]
-pub async fn sftp_rename(state: State<'_, AppState>, session_id: SessionId, from: String, to: String) -> CmdResult<()> {
+pub async fn sftp_rename(
+    state: State<'_, AppState>,
+    session_id: SessionId,
+    from: String,
+    to: String,
+) -> CmdResult<()> {
     with_sftp(&state, session_id, |s| async move {
-        s.rename(&from, &to).await.map_err(|e| SshError::Protocol(e.to_string()))
+        s.rename(&from, &to)
+            .await
+            .map_err(|e| SshError::Protocol(e.to_string()))
     })
     .await
 }
 
 /// Deletes a file, or a folder with everything in it.
 #[tauri::command]
-pub async fn sftp_delete(state: State<'_, AppState>, session_id: SessionId, path: String) -> CmdResult<()> {
-    with_sftp(&state, session_id, |s| async move { sftp::remove_recursive(&s, &path).await }).await
+pub async fn sftp_delete(
+    state: State<'_, AppState>,
+    session_id: SessionId,
+    path: String,
+) -> CmdResult<()> {
+    with_sftp(&state, session_id, |s| async move {
+        sftp::remove_recursive(&s, &path).await
+    })
+    .await
 }
 
 #[tauri::command]
@@ -225,10 +252,19 @@ fn start(
             let limit = limit.clone();
             let destination = destination.clone();
             tauri::async_runtime::spawn(async move {
-                let finish = |state: TransferState, error: Option<String>, result: Option<String>, progress: Progress| {
+                let finish = |state: TransferState,
+                              error: Option<String>,
+                              result: Option<String>,
+                              progress: Progress| {
                     let _ = app.emit(
                         "transfer",
-                        TransferEvent { state, error, result, progress, ..base.clone() },
+                        TransferEvent {
+                            state,
+                            error,
+                            result,
+                            progress,
+                            ..base.clone()
+                        },
                     );
                     app.state::<AppState>().transfers.cancels.lock().remove(&id);
                 };
@@ -252,7 +288,10 @@ fn start(
                 };
 
                 // Progress events are throttled; the final state is always sent.
-                let last = Arc::new(Mutex::new((Instant::now() - PROGRESS_INTERVAL, Progress::default())));
+                let last = Arc::new(Mutex::new((
+                    Instant::now() - PROGRESS_INTERVAL,
+                    Progress::default(),
+                )));
                 let on_progress = {
                     let app = app.clone();
                     let base = base.clone();
@@ -264,22 +303,28 @@ fn start(
                             l.0 = Instant::now();
                             let _ = app.emit(
                                 "transfer",
-                                TransferEvent { state: TransferState::Running, progress: p, ..base.clone() },
+                                TransferEvent {
+                                    state: TransferState::Running,
+                                    progress: p,
+                                    ..base.clone()
+                                },
                             );
                         }
                     }
                 };
 
                 let result = match direction {
-                    Direction::Upload => sftp::upload(
-                        &sftp,
-                        &PathBuf::from(&source),
-                        &destination,
-                        policy,
-                        &cancel,
-                        &on_progress,
-                    )
-                    .await,
+                    Direction::Upload => {
+                        sftp::upload(
+                            &sftp,
+                            &PathBuf::from(&source),
+                            &destination,
+                            policy,
+                            &cancel,
+                            &on_progress,
+                        )
+                        .await
+                    }
                     Direction::Download => sftp::download(
                         &sftp,
                         &source,
@@ -295,7 +340,9 @@ fn start(
                 match result {
                     Ok(Some(path)) => finish(TransferState::Done, None, Some(path), progress),
                     Ok(None) => finish(TransferState::Skipped, None, None, progress),
-                    Err(SshError::Cancelled) => finish(TransferState::Cancelled, None, None, progress),
+                    Err(SshError::Cancelled) => {
+                        finish(TransferState::Cancelled, None, None, progress)
+                    }
                     Err(e) => {
                         if matches!(e, SshError::Protocol(_)) {
                             state.sftp.lock().remove(&session_id);
@@ -318,7 +365,15 @@ pub fn start_upload(
     remote_dir: String,
     conflict: Conflict,
 ) -> Vec<u64> {
-    start(app, &state, session_id, Direction::Upload, local_paths, remote_dir, conflict)
+    start(
+        app,
+        &state,
+        session_id,
+        Direction::Upload,
+        local_paths,
+        remote_dir,
+        conflict,
+    )
 }
 
 #[tauri::command]
@@ -330,7 +385,15 @@ pub fn start_download(
     local_dir: String,
     conflict: Conflict,
 ) -> Vec<u64> {
-    start(app, &state, session_id, Direction::Download, remote_paths, local_dir, conflict)
+    start(
+        app,
+        &state,
+        session_id,
+        Direction::Download,
+        remote_paths,
+        local_dir,
+        conflict,
+    )
 }
 
 #[tauri::command]
