@@ -158,17 +158,46 @@ mod windows_pipe {
         let name = endpoint_name();
         let mut security = Security::new()?;
         // `first` refuses to start if another process already owns the name,
-        // so nothing can sit in front of HikariTerm's pipe.
-        let mut server = security.create(&name, true)?;
+        // so nothing can sit in front of HikariTerm's pipe. Right after a
+        // restart, instances from the previous server may still be closing,
+        // so try again briefly before giving up.
+        let mut server = retry(|| security.create(&name, true)).await?;
         loop {
             tokio::select! {
                 connected = server.connect() => {
                     connected?;
-                    let next = security.create(&name, false)?;
-                    let stream = std::mem::replace(&mut server, next);
-                    tokio::spawn(serve_connection(backend.clone(), stream, cancel.child_token()));
+                    match retry(|| security.create(&name, false)).await {
+                        Ok(next) => {
+                            let stream = std::mem::replace(&mut server, next);
+                            tokio::spawn(serve_connection(backend.clone(), stream, cancel.child_token()));
+                        }
+                        Err(e) => {
+                            // Still serve the client that just connected; only
+                            // new connections are lost.
+                            tokio::spawn(serve_connection(backend.clone(), server, cancel.child_token()));
+                            return Err(e);
+                        }
+                    }
                 }
                 _ = cancel.cancelled() => return Ok(()),
+            }
+        }
+    }
+
+    /// Creating a pipe instance can fail briefly while other instances of the
+    /// same name are being torn down; retry for up to about a second.
+    async fn retry(
+        mut create: impl FnMut() -> std::io::Result<NamedPipeServer>,
+    ) -> std::io::Result<NamedPipeServer> {
+        let mut attempt = 0;
+        loop {
+            match create() {
+                Ok(server) => return Ok(server),
+                Err(_) if attempt < 20 => {
+                    attempt += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                Err(e) => return Err(e),
             }
         }
     }

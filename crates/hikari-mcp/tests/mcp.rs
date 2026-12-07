@@ -228,7 +228,19 @@ async fn local_endpoint_tools_and_permissions() {
     let cancel = CancellationToken::new();
     let server = tokio::spawn(serve_local(denying, cancel.clone()));
     let (r, w) = tokio::io::split(connect_local().await);
-    let client = ().serve((r, w)).await.unwrap();
+    let client = match ().serve((r, w)).await {
+        Ok(client) => client,
+        Err(e) => {
+            // Show why the server side went away, not just the broken pipe.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let state = if server.is_finished() {
+                format!("server stopped: {:?}", server.await)
+            } else {
+                "server still running".to_string()
+            };
+            panic!("restarted endpoint: {e:?} ({state})");
+        }
+    };
     let r = client
         .call_tool(
             CallToolRequestParams::new("read_session")
