@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Button,
   Card,
@@ -8,6 +8,7 @@ import {
   DialogContent,
   DialogSurface,
   DialogTitle,
+  Link,
   makeStyles,
   MessageBar,
   MessageBarBody,
@@ -19,8 +20,27 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import { ArrowDownloadRegular, ArrowSyncRegular } from "@fluentui/react-icons";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useSettings } from "../config/store";
 import { checkForUpdates, installUpdate, loadAppInfo, useUpdates } from "../updates";
+
+const REPO = "https://github.com/duskglow/hikariterm";
+
+/** A link that opens in the default browser, not inside the app's window. */
+function WebLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <Link
+      href={href}
+      title={href}
+      onClick={(e) => {
+        e.preventDefault();
+        void openUrl(href);
+      }}
+    >
+      {children}
+    </Link>
+  );
+}
 
 const useStyles = makeStyles({
   heading: { display: "block", marginBottom: "4px", marginTop: "28px" },
@@ -67,6 +87,34 @@ export function AboutSection() {
           <tr>
             <td className={styles.label}>Platform</td>
             <td>{info ? `${info.os} ${info.arch}` : "…"}</td>
+          </tr>
+          <tr>
+            <td className={styles.label}>Author</td>
+            <td>Russell Miller</td>
+          </tr>
+          <tr>
+            <td className={styles.label}>License</td>
+            <td>
+              <WebLink href={`${REPO}/blob/main/LICENSE`}>Apache License 2.0</WebLink>
+            </td>
+          </tr>
+          <tr>
+            <td className={styles.label}>Website</td>
+            <td>
+              <WebLink href="https://hikariterm.com">hikariterm.com</WebLink>
+            </td>
+          </tr>
+          <tr>
+            <td className={styles.label}>Source</td>
+            <td>
+              <WebLink href={REPO}>github.com/duskglow/hikariterm</WebLink>
+            </td>
+          </tr>
+          <tr>
+            <td className={styles.label}>Problems</td>
+            <td>
+              <WebLink href={`${REPO}/issues`}>Report a bug or ask for a feature</WebLink>
+            </td>
           </tr>
         </tbody>
       </table>
