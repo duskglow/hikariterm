@@ -1,0 +1,7 @@
+# Text files use LF everywhere, including Windows checkouts. Prettier (checked in CI)
+# expects LF, and Git's autocrlf on Windows would otherwise turn every line into CRLF.
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.icns binary

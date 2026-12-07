@@ -208,6 +208,9 @@ go to the OS credential store, and only when you ask.
 | `scripts` | Build helpers: bridge sidecar, release config, version bump |
 | `.github/workflows` | CI tests and release builds |
 
+[CLAUDE.md](CLAUDE.md) has more detail for contributors (and coding agents): the project's
+hard rules, conventions and known pitfalls.
+
 ## Keyboard shortcuts
 
 | Keys | Action |
@@ -235,4 +238,14 @@ go to the OS credential store, and only when you ask.
 5. AI assistant: Anthropic, OpenAI-compatible and Ollama providers ✅
 6. MCP server with permission prompts, audit log, stdio bridge and HTTP mode ✅
 7. Packaging: installers, updater, CI for Windows and Linux, code-signing hooks ✅
-8. Serial and X11 forwarding
+8. Serial, X11 forwarding and SSH port forwarding
+
+## Contributing
+
+Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md), the
+[AI use policy](AI_POLICY.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Report
+security problems privately, as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+HikariTerm is licensed under the [Apache License 2.0](LICENSE).

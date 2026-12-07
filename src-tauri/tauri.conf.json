@@ -29,7 +29,8 @@
     "targets": "all",
     "category": "DeveloperTool",
     "publisher": "HikariTerm contributors",
-    "copyright": "Copyright © HikariTerm contributors. MIT License.",
+    "copyright": "Copyright © HikariTerm contributors. Apache License 2.0.",
+    "license": "Apache-2.0",
     "shortDescription": "A terminal with SSH, SFTP and AI assistance",
     "longDescription": "HikariTerm is a terminal for local shells and SSH, with SFTP file transfer, an AI assistant for terminal output, and an MCP server that lets Claude read your sessions when you allow it.",
     "icon": [
