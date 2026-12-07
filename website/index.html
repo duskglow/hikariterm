@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HikariTerm: a terminal for local shells and SSH</title>
+  <meta name="description" content="HikariTerm is a terminal for Windows and Linux with tabs, split panes, SSH and SFTP built in, an AI assistant for confusing output, and a way for Claude to help debug your sessions, only with your permission.">
+  <meta property="og:title" content="HikariTerm">
+  <meta property="og:description" content="A terminal for local shells and SSH, with SFTP, an AI assistant, and permission-gated access for Claude.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://hikariterm.com/">
+  <meta property="og:image" content="https://hikariterm.com/images/tomo-icon.jpg">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="images/tomo-icon.jpg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="./">
+        <img src="images/tomo-icon.jpg" alt="" width="32" height="32">
+        <span>HikariTerm</span>
+      </a>
+      <nav>
+        <a href="#features">Features</a>
+        <a href="#download">Download</a>
+        <a href="https://github.com/duskglow/hikariterm">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero wrap">
+      <div class="hero-text">
+        <p class="badge">Alpha · version 0.1.0</p>
+        <h1>A terminal for your shells and servers, with help when you want it.</h1>
+        <p class="lede">
+          HikariTerm runs your local shells and SSH sessions in tabs and split panes, moves files
+          over SFTP by drag and drop, and explains confusing output when you ask. Claude can help
+          debug a session too, but only after you allow it, one session at a time.
+        </p>
+        <div class="actions">
+          <a class="button primary" href="#download">Download</a>
+          <a class="button" href="https://github.com/duskglow/hikariterm">Source on GitHub</a>
+        </div>
+      </div>
+      <figure class="mascot">
+        <img src="images/tomo.jpg" width="1134" height="1376"
+          alt="Tomo, the HikariTerm mascot: a cheerful girl with a glowing firefly hair clip, waving, in a dark hoodie with a terminal prompt on it">
+        <figcaption>Say hi to Tomo.</figcaption>
+      </figure>
+    </section>
+
+    <section class="wrap" aria-labelledby="alpha-title">
+      <div class="alpha">
+        <h2 id="alpha-title">This is an alpha</h2>
+        <p>
+          HikariTerm is in daily use, but it's new. Expect rough edges, and expect some
+          settings to change before 1.0. Please
+          <a href="https://github.com/duskglow/hikariterm/issues">report what goes wrong</a>.
+        </p>
+      </div>
+    </section>
+
+    <section id="features" class="grid-section wrap" aria-labelledby="features-title">
+      <h2 id="features-title">Everything a terminal should do</h2>
+      <ul class="grid">
+        <li>
+          <strong>Your shells, found for you</strong>
+          PowerShell 7, Windows PowerShell, cmd, Git Bash and every WSL distro are detected
+          automatically. Add your own profiles with their own folder, arguments and environment.
+        </li>
+        <li>
+          <strong>Tabs and split panes</strong>
+          Split any pane in any direction, drag the dividers, and move between panes from the
+          keyboard. Background tabs show a dot when new output arrives.
+        </li>
+        <li>
+          <strong>SSH that checks</strong>
+          Keys, the Windows OpenSSH agent and Pageant, saved passwords, and two-step sign-in.
+          Host keys are always verified, and a changed key gets a clear warning. Jump hosts work
+          like ProxyJump.
+        </li>
+        <li>
+          <strong>A key manager</strong>
+          Generate Ed25519, ECDSA or RSA keys, import OpenSSH or PuTTY keys, and install a
+          public key on a server in one click. Your own <code>~/.ssh</code> is only ever read.
+        </li>
+        <li>
+          <strong>Files by drag and drop</strong>
+          Drop files onto an SSH tab to upload them into the shell's current folder, or browse
+          the server in the Files panel. Transfers show progress and can be cancelled.
+        </li>
+        <li>
+          <strong>Settings in layers</strong>
+          Fonts, colors, cursor and more, set globally, per folder or per session, with every
+          setting showing where its value comes from. Import Windows Terminal and iTerm2 themes.
+        </li>
+      </ul>
+    </section>
+
+    <section class="ai wrap" aria-labelledby="ai-title">
+      <h2 id="ai-title">Ask about what's on screen</h2>
+      <div class="cols">
+        <p>
+          Select a confusing error and press Ctrl+Shift+A. The assistant gets the selection and
+          the lines around it, and answers <q>What does this mean?</q> or <q>How do I fix
+          this?</q>. Use Claude, any OpenAI-compatible service, or a local model with Ollama.
+        </p>
+        <p>
+          Likely secrets (passwords, tokens, keys) are masked before anything leaves your
+          computer. Suggested commands can be pasted into the terminal, but never run: HikariTerm
+          doesn't press Enter for you.
+        </p>
+      </div>
+    </section>
+
+    <section class="ai wrap" aria-labelledby="mcp-title">
+      <h2 id="mcp-title">Let Claude help debug, on your terms</h2>
+      <div class="cols">
+        <p>
+          HikariTerm includes an MCP server, so Claude Code, Claude Desktop or any MCP client can
+          read a session's output while you work through a problem together. Each client must be
+          allowed first, and each session it wants to read asks you: allow once, allow for a few
+          minutes, or deny.
+        </p>
+        <p>
+          Typing is off unless you turn it on, and even then every input is shown to you before
+          it's sent. Sessions a client can see are outlined, access can be revoked with one
+          click, and every request is written to an audit log that no tool can change.
+        </p>
+      </div>
+    </section>
+
+    <section id="download" class="install wrap" aria-labelledby="download-title">
+      <h2 id="download-title">Download</h2>
+      <p>
+        Installers for each release are on GitHub. Once installed, HikariTerm checks for
+        updates itself and asks before installing one. Updates are signed and verified.
+      </p>
+      <ul class="downloads">
+        <li>
+          <strong>Windows 10 and 11</strong>
+          <span>Installer (<code>.exe</code>) for your account, or <code>.msi</code> for all users.</span>
+          <a class="button primary" href="https://github.com/duskglow/hikariterm/releases/latest">Get it for Windows</a>
+        </li>
+        <li>
+          <strong>Linux</strong>
+          <span><code>.deb</code>, <code>.rpm</code> or AppImage, for x86-64.</span>
+          <a class="button" href="https://github.com/duskglow/hikariterm/releases/latest">Get it for Linux</a>
+        </li>
+      </ul>
+      <p class="note">
+        The Windows installers aren't code-signed yet, so Windows may show <q>Windows protected
+        your PC</q>. Choose <em>More info</em>, then <em>Run anyway</em>. To build from source,
+        see the <a href="https://github.com/duskglow/hikariterm#prerequisites">README</a>.
+      </p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-inner">
+      <p>
+        HikariTerm is created and maintained by Russell Miller and licensed under the
+        <a href="https://github.com/duskglow/hikariterm/blob/main/LICENSE">Apache License 2.0</a>.
+      </p>
+      <p>
+        <a href="https://github.com/duskglow/hikariterm">GitHub</a> ·
+        <a href="https://github.com/duskglow/hikariterm/releases">Releases</a> ·
+        <a href="https://github.com/duskglow/hikariterm/blob/main/CONTRIBUTING.md">Contributing</a> ·
+        <a href="https://github.com/duskglow/hikariterm/blob/main/SECURITY.md">Security</a>
+      </p>
+    </div>
+  </footer>
+</body>
+</html>
