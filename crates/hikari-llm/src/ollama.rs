@@ -14,8 +14,15 @@ pub(crate) fn request_body(cfg: &ProviderConfig, system: &str, messages: &[ChatM
             .map(|m| json!({ "role": m.role, "content": m.content })),
     );
     let mut body = json!({ "model": cfg.model, "stream": true, "messages": msgs });
+    let mut options = serde_json::Map::new();
     if let Some(n) = cfg.max_tokens {
-        body["options"] = json!({ "num_predict": n });
+        options.insert("num_predict".into(), json!(n));
+    }
+    if let Some(n) = cfg.context_window {
+        options.insert("num_ctx".into(), json!(n));
+    }
+    if !options.is_empty() {
+        body["options"] = Value::Object(options);
     }
     body
 }

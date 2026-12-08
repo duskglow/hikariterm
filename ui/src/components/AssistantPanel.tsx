@@ -18,6 +18,7 @@ import {
   Spinner,
   Text,
   Textarea,
+  ToggleButton,
   tokens,
   Tooltip,
 } from "@fluentui/react-components";
@@ -26,6 +27,7 @@ import {
   ChatAddRegular,
   CopyRegular,
   DismissRegular,
+  QuestionCircleRegular,
   SendRegular,
   ShieldCheckmarkRegular,
   SparkleRegular,
@@ -50,7 +52,12 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground2,
   },
   head: { display: "flex", alignItems: "center", gap: "6px", padding: "6px 6px 6px 10px" },
-  title: { fontWeight: tokens.fontWeightSemibold, flexGrow: 1 },
+  title: {
+    fontWeight: tokens.fontWeightSemibold,
+    flexGrow: 1,
+    flexShrink: 0,
+    whiteSpace: "nowrap",
+  },
   provider: { minWidth: 0, maxWidth: "170px" },
   scroll: {
     flexGrow: 1,
@@ -183,8 +190,19 @@ export function AssistantPanel({
 }: AssistantPanelProps) {
   const styles = useStyles();
   const { config } = useSettings();
-  const { turns, attachment, setAttachment, providerId, setProviderId, busy, ask, stop, reset } =
-    useAssistant();
+  const {
+    turns,
+    attachment,
+    setAttachment,
+    providerId,
+    setProviderId,
+    help,
+    setHelp,
+    busy,
+    ask,
+    stop,
+    reset,
+  } = useAssistant();
   const [question, setQuestion] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -234,7 +252,24 @@ export function AssistantPanel({
       <div className={styles.grip} onPointerDown={startResize} role="separator" aria-orientation="vertical" />
       <div className={styles.head}>
         <SparkleRegular />
-        <span className={styles.title}>Assistant</span>
+        <span className={styles.title}>{help ? "Help" : "Assistant"}</span>
+        {providers.length > 0 && (
+          <Tooltip
+            content={help ? "Back to questions about terminal text" : "Ask about HikariTerm"}
+            relationship="label"
+          >
+            <ToggleButton
+              size="small"
+              appearance="subtle"
+              icon={<QuestionCircleRegular />}
+              checked={help}
+              onClick={() => {
+                setHelp(!help);
+                inputRef.current?.focus();
+              }}
+            />
+          </Tooltip>
+        )}
         {providers.length > 0 && (
           <Select
             size="small"
@@ -278,10 +313,32 @@ export function AssistantPanel({
               <Link onClick={onOpenSettings}>Settings › AI assistant</Link>.
             </Text>
           </div>
+        ) : turns.length === 0 && help ? (
+          <div className={styles.empty}>
+            <Text>Ask how to do something in HikariTerm, for example “How do I add a jump host?”</Text>
+            <Text>Answers come from the user guide built into this version.</Text>
+            <div>
+              <Button size="small" onClick={() => setHelp(false)}>
+                Back to terminal questions
+              </Button>
+            </div>
+          </div>
         ) : turns.length === 0 && !attachment ? (
           <div className={styles.empty}>
             <Text>Select text in a terminal and press Ctrl+Shift+A (or click “Ask AI”) to ask about it.</Text>
             <Text>You can also just type a question below.</Text>
+            <div>
+              <Button
+                size="small"
+                icon={<QuestionCircleRegular />}
+                onClick={() => {
+                  setHelp(true);
+                  inputRef.current?.focus();
+                }}
+              >
+                Ask about HikariTerm
+              </Button>
+            </div>
           </div>
         ) : null}
         {turns.map((t) =>
@@ -329,7 +386,13 @@ export function AssistantPanel({
               ref={inputRef}
               className={styles.input}
               resize="vertical"
-              placeholder={attachment ? "Ask about the selection…" : "Ask a question…"}
+              placeholder={
+                help
+                  ? "How do I… in HikariTerm?"
+                  : attachment
+                    ? "Ask about the selection…"
+                    : "Ask a question…"
+              }
               value={question}
               onChange={(_, d) => setQuestion(d.value)}
               onKeyDown={(e) => {

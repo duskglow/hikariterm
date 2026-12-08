@@ -46,6 +46,12 @@ interface AssistantContextValue {
   /** Provider chosen in the panel; undefined follows the session/default. */
   providerId: string | undefined;
   setProviderId: (id: string | undefined) => void;
+  /**
+   * Questions about HikariTerm itself: answered from the built-in user guide.
+   * Changing it starts a new conversation.
+   */
+  help: boolean;
+  setHelp: (help: boolean) => void;
   busy: boolean;
   ask: (question: string, providerFallback?: string) => void;
   stop: () => void;
@@ -106,7 +112,10 @@ function toApiMessages(turns: Turn[]): AiChatMessage[] {
 
 export function AssistantProvider({ children }: { children: ReactNode }) {
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [attachment, setAttachment] = useState<Attachment | null>(null);
+  const [attachment, setAttachmentState] = useState<Attachment | null>(null);
+  const [help, setHelpState] = useState(false);
+  const helpRef = useRef(help);
+  helpRef.current = help;
   const [providerId, setProviderId] = useState<string | undefined>();
   const [open, setOpen] = useState(false);
   const [requestId, setRequestId] = useState<number | null>(null);
@@ -140,7 +149,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       };
       const history = [...turnsRef.current, userTurn];
       setTurns([...history, answer]);
-      setAttachment(null);
+      setAttachmentState(null);
 
       const onEvent = (e: AiEvent) => {
         switch (e.type) {
@@ -184,10 +193,13 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       };
 
       api
-        .aiAsk({ providerId: providerId ?? providerFallback, messages: toApiMessages(history) }, onEvent)
+        .aiAsk(
+          { providerId: providerId ?? providerFallback, messages: toApiMessages(history), help },
+          onEvent,
+        )
         .then(setRequestId, (err) => update(answer.id, { status: "error", error: String(err) }));
     },
-    [attachment, providerId],
+    [attachment, providerId, help],
   );
 
   const stop = useCallback(() => {
@@ -199,6 +211,27 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     setTurns([]);
     setRequestId(null);
   }, [requestId]);
+
+  // Help and terminal questions use different instructions, so switching
+  // starts a new conversation.
+  const setHelp = useCallback(
+    (next: boolean) => {
+      if (next === helpRef.current) return;
+      reset();
+      setHelpState(next);
+      if (next) setAttachmentState(null);
+    },
+    [reset],
+  );
+
+  // Attaching terminal text means a question about it, not about HikariTerm.
+  const setAttachment = useCallback(
+    (a: Attachment | null) => {
+      if (a && helpRef.current) setHelp(false);
+      setAttachmentState(a);
+    },
+    [setHelp],
+  );
 
   const busy = turns.some(
     (t) => t.role === "assistant" && ["waiting", "thinking", "streaming"].includes(t.status ?? ""),
@@ -212,6 +245,8 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         setAttachment,
         providerId,
         setProviderId,
+        help,
+        setHelp,
         busy,
         ask,
         stop,

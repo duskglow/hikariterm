@@ -182,7 +182,11 @@ export const api = {
   cancelTransfer: (id: number) => invoke<void>("cancel_transfer", { id }),
 
   // AI assistant.
-  aiAsk: (request: { providerId?: string; messages: AiChatMessage[] }, onEvent: (e: AiEvent) => void) => {
+  /** `help`: a question about HikariTerm itself, answered from the user guide. */
+  aiAsk: (
+    request: { providerId?: string; messages: AiChatMessage[]; help?: boolean },
+    onEvent: (e: AiEvent) => void,
+  ) => {
     const channel = new Channel<AiEvent>();
     channel.onmessage = onEvent;
     return invoke<number>("ai_ask", { request, onEvent: channel });

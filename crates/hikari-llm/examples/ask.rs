@@ -33,6 +33,7 @@ async fn main() {
         api_key: std::env::var("HIKARI_API_KEY").ok(),
         effort: None,
         max_tokens: None,
+        context_window: None,
     };
     let messages = [ChatMessage {
         role: Role::User,

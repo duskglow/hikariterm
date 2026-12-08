@@ -1,5 +1,6 @@
 mod ai;
 mod commands;
+mod guide;
 mod mcp;
 mod settings;
 mod sftp;

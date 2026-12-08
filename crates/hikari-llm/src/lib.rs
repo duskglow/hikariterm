@@ -51,6 +51,10 @@ pub struct ProviderConfig {
     /// Claude only: "low" | "medium" | "high" | "xhigh" | "max".
     pub effort: Option<String>,
     pub max_tokens: Option<u32>,
+    /// Ollama only: context window in tokens (`num_ctx`). Ollama's default
+    /// is small and it silently drops what doesn't fit, so callers sending a
+    /// long prompt set this. `None` keeps the model's default.
+    pub context_window: Option<u32>,
 }
 
 impl ProviderConfig {
@@ -191,6 +195,7 @@ mod tests {
             api_key: None,
             effort: None,
             max_tokens: None,
+            context_window: None,
         }
     }
 

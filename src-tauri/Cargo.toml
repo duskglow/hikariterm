@@ -34,5 +34,8 @@ tauri-plugin-updater = "2.14.1"
 tokio = { version = "1.54.1", features = ["sync", "time"] }
 tokio-util = "0.7.20"
 
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "io-util"] }
+
 [build-dependencies]
 tauri-build = { version = "2.8.0", features = [] }

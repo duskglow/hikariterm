@@ -92,6 +92,7 @@ fn cfg(kind: ProviderKind, base: &str, model: &str) -> ProviderConfig {
         api_key: Some("test-key".into()),
         effort: None,
         max_tokens: None,
+        context_window: None,
     }
 }
 
@@ -328,6 +329,20 @@ async fn ollama_ndjson_stream() {
     let req = req.await.unwrap();
     assert!(req.head.starts_with("POST /api/chat "));
     assert_eq!(req.body["stream"], true);
+    assert!(req.body.get("options").is_none());
+}
+
+#[tokio::test]
+async fn ollama_sends_context_window_and_max_tokens() {
+    let done = serde_json::json!({"message":{"content":"ok"},"done":true});
+    let (base, req) = serve(200, "application/x-ndjson", format!("{done}\n"), false).await;
+    let mut c = cfg(ProviderKind::Ollama, &base, "m");
+    c.context_window = Some(8192);
+    c.max_tokens = Some(500);
+    run(&c).await.0.unwrap();
+    let req = req.await.unwrap();
+    assert_eq!(req.body["options"]["num_ctx"], 8192);
+    assert_eq!(req.body["options"]["num_predict"], 500);
 }
 
 #[tokio::test]
