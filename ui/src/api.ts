@@ -241,6 +241,10 @@ export interface AppInfo {
   version: string;
   /** Whether this build can check for updates (release builds only). */
   updater: boolean;
+  /** Built without the updater (for a distribution), so a package manager handles updates. */
+  managedExternally: boolean;
+  /** Who packaged it, when the build was given a name (`HIKARITERM_PACKAGED_BY`). */
+  packagedBy: string | null;
   os: string;
   arch: string;
 }

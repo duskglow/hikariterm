@@ -18,6 +18,7 @@ Packages are available as `.deb`, `.rpm` and AppImage, for x86-64.
 - **Install and restart** downloads the update, closes HikariTerm, installs it and starts it again. Open shells and SSH connections are closed and running transfers stop, so finish your work first or choose **Not now**.
 - Updates are checked against a signature built into the app before they are installed. Pre-releases aren't offered.
 - Copies you build yourself don't update; the About page says so.
+- If HikariTerm came with your Linux distribution or from its package repository, the distribution provides the updates: update it with your package manager (for example `apt upgrade`). The About page says "Updating is managed externally" and may name who packaged it.
 
 ## Your settings
 

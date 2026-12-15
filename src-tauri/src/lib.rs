@@ -76,8 +76,18 @@ impl AppState {
     }
 }
 
+/// The updater runs only when it was compiled in (the `self-update`
+/// feature) and the build was given a key and an address for it.
 fn updater_configured(app: &tauri::AppHandle) -> bool {
-    app.config().plugins.0.contains_key("updater")
+    cfg!(feature = "self-update") && app.config().plugins.0.contains_key("updater")
+}
+
+/// Who packaged this build, for builds whose updates come from a
+/// distribution's package manager (`HIKARITERM_PACKAGED_BY` at build time).
+fn packaged_by() -> Option<&'static str> {
+    option_env!("HIKARITERM_PACKAGED_BY")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
 }
 
 #[derive(serde::Serialize)]
@@ -86,6 +96,9 @@ struct AppInfo {
     version: String,
     /// Whether this build can check for updates.
     updater: bool,
+    /// Built without the updater, for a package manager to update.
+    managed_externally: bool,
+    packaged_by: Option<&'static str>,
     os: &'static str,
     arch: &'static str,
 }
@@ -95,6 +108,8 @@ fn app_info(app: tauri::AppHandle) -> AppInfo {
     AppInfo {
         version: app.package_info().version.to_string(),
         updater: updater_configured(&app),
+        managed_externally: !cfg!(feature = "self-update"),
+        packaged_by: packaged_by(),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
     }
@@ -110,6 +125,7 @@ pub fn run() {
         .setup(|app| {
             // Release builds get an updater section merged into their config
             // (see scripts/ci-config.mjs); other builds have no updater.
+            #[cfg(feature = "self-update")]
             if updater_configured(app.handle()) {
                 app.handle()
                     .plugin(tauri_plugin_updater::Builder::new().build())?;

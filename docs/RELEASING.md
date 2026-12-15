@@ -25,6 +25,33 @@ the reverse) isn't set up; use CI for the other platform.
 Local builds have no updater and aren't code-signed unless you pass the extra
 config described below.
 
+## Packaging for a Linux distribution
+
+A distribution's packages should be updated by its package manager, not by
+HikariTerm replacing its own files behind `dpkg` or `rpm`. Build them without
+the updater:
+
+```bash
+HIKARITERM_PACKAGED_BY="Example Linux" pnpm build:distro --bundles deb
+```
+
+- `build:distro` is `pnpm build` with `--no-default-features`, which turns off
+  the `self-update` Cargo feature in `src-tauri/Cargo.toml`. The updater plugin
+  isn't compiled, and its permissions (`src-tauri/capabilities/self-update/`)
+  aren't granted, so no updater config can turn it back on.
+- The About page of such a build says "Updating is managed externally."
+  `HIKARITERM_PACKAGED_BY` is optional; when set, it adds "Packaged by" and
+  that name.
+- `--bundles` picks the formats: `deb`, `rpm` or both. The `.deb` installs the
+  app as `/usr/bin/hikariterm` and the MCP bridge as `/usr/bin/hikariterm-mcp`,
+  next to each other, which is where the app looks for the bridge.
+- If you build the binaries yourself instead of with `tauri build`, pass
+  `--no-default-features` to `cargo build -p hikariterm --release`, build the
+  bridge with `cargo build -p hikariterm-mcp --release`, and install both into
+  the same folder.
+- The build needs network access for `pnpm install` and Cargo's downloads
+  unless you prepare those ahead (`cargo vendor`, a pnpm store).
+
 ## Releasing with GitHub Actions
 
 Two workflows live in `.github/workflows/`:

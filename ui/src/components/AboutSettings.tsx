@@ -120,7 +120,12 @@ export function AboutSection() {
       </table>
 
       <Title3 className={styles.heading}>Updates</Title3>
-      {info && !info.updater ? (
+      {info?.managedExternally ? (
+        <Text className={styles.lead}>
+          Updating is managed externally.
+          {info.packagedBy && ` Packaged by ${info.packagedBy}.`}
+        </Text>
+      ) : info && !info.updater ? (
         <Text className={styles.lead}>
           This build doesn't update itself. Release builds from the project's GitHub page check for new
           versions.

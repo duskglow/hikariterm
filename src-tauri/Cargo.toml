@@ -30,9 +30,16 @@ tauri-plugin-clipboard-manager = "2.5.0"
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-opener = "2.7.3"
 tauri-plugin-process = "2.4.0"
-tauri-plugin-updater = "2.14.1"
+tauri-plugin-updater = { version = "2.14.1", optional = true }
 tokio = { version = "1.54.1", features = ["sync", "time"] }
 tokio-util = "0.7.20"
+
+[features]
+default = ["self-update"]
+# The built-in updater. Packages for a distribution leave it out
+# (`--no-default-features`) so updates come from the package manager;
+# see docs/RELEASING.md.
+self-update = ["dep:tauri-plugin-updater"]
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "io-util"] }
