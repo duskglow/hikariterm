@@ -10,6 +10,7 @@ import {
   MenuGroup,
   MenuGroupHeader,
   MenuItem,
+  MenuItemRadio,
   MenuList,
   MenuPopover,
   MenuTrigger,
@@ -28,6 +29,7 @@ import {
   AddRegular,
   ArrowSwapRegular,
   FolderRegular,
+  MoreHorizontalRegular,
   SparkleRegular,
   DismissRegular,
   PanelLeftRegular,
@@ -47,6 +49,7 @@ import { isSsh, targetFor } from "./config/ssh";
 import type { Launch } from "./TerminalView";
 import { leafIds, type SplitDir } from "./panes";
 import { matchShortcut } from "./shortcuts";
+import { useTabOverflow } from "./tabOverflow";
 import { autoDirFor, useWorkspace, type PaneState, type TabState } from "./workspace";
 import { AskAboutSelection, PaneArea } from "./components/PaneArea";
 import { AssistantPanel } from "./components/AssistantPanel";
@@ -86,6 +89,11 @@ const useStyles = makeStyles({
     flexShrink: 0,
     backgroundColor: tokens.colorBrandForeground1,
   },
+  allTabs: { position: "relative", display: "inline-flex" },
+  // New output in a tab that's scrolled out of sight.
+  allTabsActivity: { position: "absolute", top: "3px", right: "3px", pointerEvents: "none" },
+  menuTabLabel: { display: "inline-flex", alignItems: "center", gap: "6px" },
+  allTabsPopover: { maxHeight: "70vh", overflowY: "auto" },
   close: {
     display: "inline-flex",
     borderRadius: tokens.borderRadiusSmall,
@@ -375,6 +383,11 @@ function Main() {
     const p = panes[t.focused];
     return p?.launch.title ?? "Terminal";
   };
+  const tabHasActivity = (t: TabState) => leafIds(t.root).some((id) => panes[id]?.activity);
+  const tabStrip = useTabOverflow(
+    activeTab,
+    tabs.map((t) => `${t.id}:${tabTitle(t)}:${leafIds(t.root).length}`).join("\n"),
+  );
 
   const savedSessions = settings.tree.sessions;
 
@@ -463,6 +476,8 @@ function Main() {
             <Button appearance="subtle" size="small" icon={<PanelLeftRegular />} onClick={toggleSidebar} />
           </Tooltip>
           <TabList
+            ref={tabStrip.ref}
+            onWheel={tabStrip.onWheel}
             className={styles.tabs}
             size="small"
             selectedValue={showSettings ? null : activeTab}
@@ -474,13 +489,14 @@ function Main() {
             {tabs.map((t) => {
               const count = leafIds(t.root).length;
               const exited = leafIds(t.root).every((id) => panes[id]?.exited);
-              const activity = leafIds(t.root).some((id) => panes[id]?.activity);
+              const activity = tabHasActivity(t);
               const title = tabTitle(t);
               return (
                 <Menu key={t.id} openOnContext positioning="below-start">
                   <MenuTrigger disableButtonEnhancement>
                     <Tab
                       value={t.id}
+                      data-tab-id={t.id}
                       icon={<WindowConsoleRegular />}
                       title={panes[t.focused]?.oscTitle ?? title}
                       onAuxClick={(e) => e.button === 1 && ws.closeTab(t.id)}
@@ -592,6 +608,50 @@ function Main() {
               </MenuList>
             </MenuPopover>
           </Menu>
+
+          {tabStrip.hidden.length > 0 && (
+            <Menu
+              positioning="below-start"
+              checkedValues={{ tab: activeTab && !showSettings ? [activeTab] : [] }}
+            >
+              <MenuTrigger disableButtonEnhancement>
+                <Tooltip content={`All tabs (${tabs.length})`} relationship="label">
+                  <span className={styles.allTabs}>
+                    <MenuButton appearance="subtle" size="small" icon={<MoreHorizontalRegular />} />
+                    {tabs.some((t) => tabStrip.hidden.includes(t.id) && tabHasActivity(t)) && (
+                      <span className={`${styles.activity} ${styles.allTabsActivity}`} />
+                    )}
+                  </span>
+                </Tooltip>
+              </MenuTrigger>
+              <MenuPopover className={styles.allTabsPopover}>
+                <MenuList>
+                  {tabs.map((t) => {
+                    const count = leafIds(t.root).length;
+                    return (
+                      <MenuItemRadio
+                        key={t.id}
+                        name="tab"
+                        value={t.id}
+                        onClick={() => {
+                          setShowSettings(false);
+                          ws.selectTab(t.id);
+                        }}
+                      >
+                        <span className={styles.menuTabLabel}>
+                          {tabTitle(t)}
+                          {count > 1 && <span className={styles.paneCount}>({count})</span>}
+                          {tabHasActivity(t) && (
+                            <span className={styles.activity} role="img" aria-label="New output" />
+                          )}
+                        </span>
+                      </MenuItemRadio>
+                    );
+                  })}
+                </MenuList>
+              </MenuPopover>
+            </Menu>
+          )}
 
           <div className={styles.spacer} />
           <Tooltip content="Files on the server (Ctrl+Shift+E)" relationship="label">
