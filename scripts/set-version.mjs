@@ -34,6 +34,7 @@ edit("Cargo.toml", (s) =>
 );
 edit("src-tauri/tauri.conf.json", (s) => s.replace(/("version": )"[^"]*"/, `$1"${version}"`));
 edit("ui/package.json", (s) => s.replace(/("version": )"[^"]*"/, `$1"${version}"`));
+edit("website/index.html", (s) => s.replace(/(Alpha · version )[\d.]+(?:-[0-9A-Za-z.-]+)?/, `$1${version}`));
 
 execFileSync("cargo", ["update", "--workspace", "--offline"], { cwd: root, stdio: "inherit" });
 console.log(`set-version: now ${version}`);

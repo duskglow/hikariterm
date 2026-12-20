@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import {
   Button,
+  Caption1,
   Card,
   Dialog,
   DialogActions,
@@ -21,8 +22,10 @@ import {
 } from "@fluentui/react-components";
 import { ArrowDownloadRegular, ArrowSyncRegular } from "@fluentui/react-icons";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { parseBlocks, parseInline, type Inline } from "../ai/markdown";
 import { useSettings } from "../config/store";
-import { checkForUpdates, installUpdate, loadAppInfo, useUpdates } from "../updates";
+import { validateExternalUrl } from "../paste";
+import { checkForUpdates, installUpdate, loadAppInfo, loadLatestReleaseNotes, useUpdates } from "../updates";
 
 const REPO = "https://github.com/duskglow/hikariterm";
 
@@ -34,11 +37,86 @@ function WebLink({ href, children }: { href: string; children: ReactNode }) {
       title={href}
       onClick={(e) => {
         e.preventDefault();
-        void openUrl(href);
+        const safe = validateExternalUrl(href);
+        if (safe) void openUrl(safe).catch(() => {});
       }}
     >
       {children}
     </Link>
+  );
+}
+
+function renderInline(nodes: Inline[]): ReactNode[] {
+  return nodes.map((n, i) => {
+    switch (n.kind) {
+      case "text":
+        return <Fragment key={i}>{n.text}</Fragment>;
+      case "code":
+        return <code key={i}>{n.text}</code>;
+      case "bold":
+        return <strong key={i}>{renderInline(n.children)}</strong>;
+      case "italic":
+        return <em key={i}>{renderInline(n.children)}</em>;
+      case "link": {
+        const safe = validateExternalUrl(n.href);
+        return safe ? (
+          <WebLink key={i} href={safe}>
+            {n.text}
+          </WebLink>
+        ) : (
+          <Fragment key={i}>{n.text}</Fragment>
+        );
+      }
+    }
+  });
+}
+
+function formatReleaseDate(pubDate: string | null | undefined): string | null {
+  if (!pubDate) return null;
+  const d = new Date(pubDate);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+function ReleaseNotesContent({ text, className }: { text: string; className: string }) {
+  const blocks = parseBlocks(text);
+  return (
+    <div className={className}>
+      {blocks.map((b, i) => {
+        switch (b.kind) {
+          case "heading":
+            return (
+              <div key={i} style={{ fontWeight: tokens.fontWeightSemibold, margin: "8px 0 4px" }}>
+                {renderInline(parseInline(b.text))}
+              </div>
+            );
+          case "list": {
+            const Tag = b.ordered ? "ol" : "ul";
+            return (
+              <Tag key={i}>
+                {b.items.map((item, j) => (
+                  <li key={j}>{renderInline(parseInline(item))}</li>
+                ))}
+              </Tag>
+            );
+          }
+          case "quote":
+            return (
+              <blockquote key={i} style={{ margin: "4px 0", paddingLeft: "10px", opacity: 0.85 }}>
+                {renderInline(parseInline(b.text))}
+              </blockquote>
+            );
+          case "code":
+            return (
+              <pre key={i} style={{ margin: "6px 0", overflowX: "auto" }}>
+                <code>{b.text}</code>
+              </pre>
+            );
+          case "para":
+            return <p key={i}>{renderInline(parseInline(b.text))}</p>;
+        }
+      })}
+    </div>
   );
 }
 
@@ -51,26 +129,51 @@ const useStyles = makeStyles({
   label: { color: tokens.colorNeutralForeground3 },
   row: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" },
   card: { padding: "12px 14px", maxWidth: "640px" },
+  releaseNotesBox: {
+    maxWidth: "640px",
+    paddingTop: "4px",
+  },
+  releaseNotesMeta: {
+    display: "block",
+    color: tokens.colorNeutralForeground3,
+    marginBottom: "4px",
+  },
   notes: {
-    whiteSpace: "pre-wrap",
-    maxHeight: "220px",
+    maxHeight: "240px",
     overflowY: "auto",
     color: tokens.colorNeutralForeground2,
     marginTop: "6px",
+    lineHeight: "1.5",
+    wordBreak: "break-word",
+    "& p": { margin: "0 0 6px" },
+    "& ul, & ol": { margin: "0 0 6px", paddingLeft: "20px" },
+    "& code": {
+      fontFamily: '"Cascadia Mono", Consolas, monospace',
+      fontSize: "12px",
+    },
   },
 });
 
 export function AboutSection() {
   const styles = useStyles();
   const { config, updateConfig } = useSettings();
-  const { state, info } = useUpdates();
+  const { state, info, releaseNotes } = useUpdates();
   const [confirm, setConfirm] = useState(false);
 
   useEffect(() => {
     void loadAppInfo();
   }, []);
 
+  useEffect(() => {
+    if (info?.updater && config.general.check_updates) {
+      void loadLatestReleaseNotes();
+    }
+  }, [info?.updater, config.general.check_updates]);
+
   const busy = state.kind === "checking" || state.kind === "downloading" || state.kind === "installing";
+  const hasUpdateCard =
+    state.kind === "available" || state.kind === "downloading" || state.kind === "installing";
+  const releaseDate = formatReleaseDate(releaseNotes?.pubDate);
 
   return (
     <>
@@ -157,12 +260,14 @@ export function AboutSection() {
               </MessageBarBody>
             </MessageBar>
           )}
-          {(state.kind === "available" || state.kind === "downloading" || state.kind === "installing") && (
+          {hasUpdateCard && (
             <Card className={styles.card}>
               <Text weight="semibold">
                 Version {state.update.version} is available (you have {state.update.currentVersion}).
               </Text>
-              {state.update.body && <Text className={styles.notes}>{state.update.body}</Text>}
+              {state.update.body?.trim() && (
+                <ReleaseNotesContent text={state.update.body} className={styles.notes} />
+              )}
               {state.kind === "available" && (
                 <div className={styles.row}>
                   <Button
@@ -185,6 +290,13 @@ export function AboutSection() {
                 <Spinner size="tiny" label="Installing…" labelPosition="after" />
               )}
             </Card>
+          )}
+          {!hasUpdateCard && releaseNotes?.notes && (
+            <div className={styles.releaseNotesBox}>
+              <Text weight="semibold">Release notes (v{releaseNotes.version.replace(/^v/i, "")})</Text>
+              {releaseDate && <Caption1 className={styles.releaseNotesMeta}>Released {releaseDate}</Caption1>}
+              <ReleaseNotesContent text={releaseNotes.notes} className={styles.notes} />
+            </div>
           )}
         </div>
       )}

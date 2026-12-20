@@ -67,6 +67,13 @@ Two workflows live in `.github/workflows/`:
 
 To cut a release:
 
+1. Move the entries under `## [Unreleased]` in `CHANGELOG.md` into a new
+   `## [0.2.0]` section, and update the matching heading in
+   `website/index.html`. The release workflow copies that `CHANGELOG.md`
+   section into both the draft GitHub release and `latest.json` (which is shown
+   in **Settings › About & updates**).
+2. Bump the version, tag, and push:
+
 ```bash
 pnpm set-version 0.2.0
 git commit -am "Release 0.2.0"
@@ -159,8 +166,8 @@ release build uses, and prints which ones are on.
 
 ## Version numbers
 
-The version lives in three places, which `pnpm set-version` keeps in step:
-`Cargo.toml` (`[workspace.package]`), `src-tauri/tauri.conf.json` and
-`ui/package.json`. The MSI installer only accepts versions of the form
+The version lives in four places, which `pnpm set-version` keeps in step:
+`Cargo.toml` (`[workspace.package]`), `src-tauri/tauri.conf.json`,
+`ui/package.json`, and the version badge in `website/index.html`. The MSI installer only accepts versions of the form
 `major.minor.patch` with numbers, so avoid `-beta` suffixes on Windows
 releases.

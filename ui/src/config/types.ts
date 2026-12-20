@@ -105,6 +105,8 @@ export interface AiProvider {
   /** Claude only. Unset uses the model's default. */
   effort?: "low" | "medium" | "high" | "xhigh" | "max";
   max_tokens?: number;
+  /** Affirmative opt-in to allow unencrypted http:// for a non-loopback address. */
+  allow_insecure_http?: boolean;
 }
 
 export interface AiPreset {

@@ -30,6 +30,7 @@ import { BUILTIN_PRESETS } from "../ai/presets";
 import { new_id } from "../config/ids";
 import { useSettings } from "../config/store";
 import type { AiProvider, AiProviderKind, AiSettings as AiSettingsT } from "../config/types";
+import { isLocalAddress } from "../paste";
 import { TextInput } from "./TerminalSettingsForm";
 
 const useStyles = makeStyles({
@@ -70,6 +71,16 @@ const DEFAULT_URL: Record<AiProviderKind, string> = {
   openai: "https://api.openai.com/v1",
   ollama: "http://127.0.0.1:11434",
 };
+
+function isRemoteHttp(baseUrl: string, kind: AiProviderKind): boolean {
+  const effective = baseUrl.trim() || DEFAULT_URL[kind];
+  if (isLocalAddress(baseUrl, kind)) return false;
+  try {
+    return new URL(effective).protocol === "http:";
+  } catch {
+    return false;
+  }
+}
 
 export function AiSettingsSection() {
   const styles = useStyles();
@@ -270,6 +281,8 @@ function ProviderCard({
   }, [p.id]);
 
   const needsKey = p.kind === "anthropic";
+  const remoteHttp = isRemoteHttp(p.base_url, p.kind);
+  const showHttpToggle = remoteHttp || Boolean(p.allow_insecure_http);
   const loadModels = async () => {
     setLoading(true);
     setMessage(null);
@@ -303,6 +316,11 @@ function ProviderCard({
       <div className={styles.head}>
         <span className={styles.title}>{p.name || KIND_LABEL[p.kind]}</span>
         <Badge appearance="outline">{KIND_LABEL[p.kind]}</Badge>
+        {remoteHttp && p.allow_insecure_http && (
+          <Badge appearance="tint" color="warning">
+            HTTP
+          </Badge>
+        )}
         {isDefault ? (
           <Badge appearance="tint">Default</Badge>
         ) : (
@@ -399,6 +417,23 @@ function ProviderCard({
           </div>
         </Field>
       </div>
+      {showHttpToggle && (
+        <div className={styles.fields}>
+          <Switch
+            checked={Boolean(p.allow_insecure_http)}
+            onChange={(_, d) => onChange({ allow_insecure_http: d.checked ? true : undefined })}
+            label="Allow unencrypted HTTP (for LAN servers such as llama.cpp without TLS)"
+          />
+          {remoteHttp && p.allow_insecure_http && (
+            <MessageBar intent="warning">
+              <MessageBarBody>
+                Requests, terminal output, and any API key for this provider will be sent unencrypted over
+                HTTP.
+              </MessageBarBody>
+            </MessageBar>
+          )}
+        </div>
+      )}
       {message && (
         <MessageBar intent={message.intent}>
           <MessageBarBody>{message.text}</MessageBarBody>

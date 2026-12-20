@@ -8,7 +8,7 @@ import { Button } from "@fluentui/react-components";
 import { ArrowDownloadRegular } from "@fluentui/react-icons";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { api, type AppInfo } from "./api";
+import { api, type AppInfo, type ReleaseNotes } from "./api";
 
 export type UpdateState =
   | { kind: "idle" }
@@ -21,11 +21,16 @@ export type UpdateState =
 
 let state: UpdateState = { kind: "idle" };
 let info: AppInfo | null = null;
+let releaseNotes: ReleaseNotes | null = null;
 const listeners = new Set<() => void>();
+
+function notify() {
+  listeners.forEach((l) => l());
+}
 
 function set(next: UpdateState) {
   state = next;
-  listeners.forEach((l) => l());
+  notify();
 }
 
 function subscribe(l: () => void) {
@@ -49,10 +54,37 @@ export function loadAppInfo(): Promise<AppInfo> {
   return infoPromise;
 }
 
-export function useUpdates(): { state: UpdateState; info: AppInfo | null } {
+let notesPromise: Promise<ReleaseNotes | null> | null = null;
+/** Pulls the latest release notes from the configured `latest.json` endpoint. */
+export async function loadLatestReleaseNotes(force = false): Promise<ReleaseNotes | null> {
+  if (!force && releaseNotes) return releaseNotes;
+  if (notesPromise) return notesPromise;
+  notesPromise = (async () => {
+    const { updater } = await loadAppInfo();
+    if (!updater) return null;
+    const notes = await api.latestReleaseNotes();
+    if (notes) {
+      releaseNotes = notes;
+      notify();
+    }
+    return notes;
+  })()
+    .catch(() => null)
+    .finally(() => {
+      notesPromise = null;
+    });
+  return notesPromise;
+}
+
+export function useUpdates(): {
+  state: UpdateState;
+  info: AppInfo | null;
+  releaseNotes: ReleaseNotes | null;
+} {
   const s = useSyncExternalStore(subscribe, () => state);
   const i = useSyncExternalStore(subscribe, () => info);
-  return { state: s, info: i };
+  const n = useSyncExternalStore(subscribe, () => releaseNotes);
+  return { state: s, info: i, releaseNotes: n };
 }
 
 let checkingInFlight = false;
@@ -75,7 +107,17 @@ export async function checkForUpdates(quiet = false): Promise<void> {
     set({ kind: "checking" });
     const update = await check();
     if (before.kind === "available") await before.update.close().catch(() => {});
-    set(update ? { kind: "available", update } : { kind: "none", checkedAt: Date.now() });
+    if (update) {
+      releaseNotes = {
+        version: update.version,
+        notes: (update.body ?? "").trim(),
+        pubDate: update.date ?? null,
+      };
+      set({ kind: "available", update });
+    } else {
+      await loadLatestReleaseNotes(true);
+      set({ kind: "none", checkedAt: Date.now() });
+    }
   } catch (e) {
     set(quiet ? before : { kind: "error", during: "check", message: String(e) });
   } finally {

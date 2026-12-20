@@ -113,6 +113,7 @@ const withChannel = (onEvent: (e: SessionEvent) => void) => {
 
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
+  latestReleaseNotes: () => invoke<ReleaseNotes | null>("latest_release_notes"),
   getSettings: () => invoke<SettingsSnapshot>("get_settings"),
   saveConfig: (config: Config) => invoke<void>("save_config", { config }),
   saveSessionTree: (tree: SessionTree) => invoke<void>("save_session_tree", { tree }),
@@ -248,6 +249,12 @@ export interface AppInfo {
   packagedBy: string | null;
   os: string;
   arch: string;
+}
+
+export interface ReleaseNotes {
+  version: string;
+  notes: string;
+  pubDate: string | null;
 }
 
 export interface McpAuditEntry {

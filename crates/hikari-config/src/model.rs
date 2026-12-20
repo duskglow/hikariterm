@@ -100,6 +100,10 @@ pub struct AiProvider {
     pub effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u32>,
+    /// Affirmative opt-in to allow unencrypted `http://` for a non-loopback
+    /// address (e.g. a LAN llama.cpp or Ollama server without TLS).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_insecure_http: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

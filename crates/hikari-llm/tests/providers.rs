@@ -93,6 +93,7 @@ fn cfg(kind: ProviderKind, base: &str, model: &str) -> ProviderConfig {
         effort: None,
         max_tokens: None,
         context_window: None,
+        allow_insecure_http: false,
     }
 }
 

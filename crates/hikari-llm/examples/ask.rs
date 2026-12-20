@@ -34,6 +34,7 @@ async fn main() {
         effort: None,
         max_tokens: None,
         context_window: None,
+        allow_insecure_http: false,
     };
     let messages = [ChatMessage {
         role: Role::User,

@@ -62,6 +62,7 @@ fn provider_config(p: &AiProvider) -> CmdResult<ProviderConfig> {
         effort: p.effort.clone().filter(|e| !e.is_empty()),
         max_tokens: p.max_tokens,
         context_window: None,
+        allow_insecure_http: p.allow_insecure_http,
     })
 }
 
@@ -251,9 +252,11 @@ pub async fn ai_list_models(
                     effort: None,
                     max_tokens: None,
                     context_window: None,
+                    allow_insecure_http: saved.allow_insecure_http,
                 }
                 .base();
                 saved_base.eq_ignore_ascii_case(&cfg.base())
+                    && saved.allow_insecure_http == provider.allow_insecure_http
             })
     };
     if !saved_matches {
@@ -301,6 +304,7 @@ mod tests {
             effort: None,
             max_tokens: None,
             context_window: None,
+            allow_insecure_http: false,
         }
     }
 

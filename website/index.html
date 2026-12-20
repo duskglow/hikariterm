@@ -25,6 +25,7 @@
       <nav>
         <a href="#features">Features</a>
         <a href="#download">Download</a>
+        <a href="#release-notes">Release notes</a>
         <a href="https://github.com/duskglow/hikariterm">GitHub</a>
       </nav>
     </div>
@@ -164,6 +165,45 @@
         your PC</q>. Choose <em>More info</em>, then <em>Run anyway</em>. To build from source,
         see the <a href="https://github.com/duskglow/hikariterm#prerequisites">README</a>.
       </p>
+    </section>
+
+    <section id="release-notes" class="releases wrap" aria-labelledby="releases-title">
+      <h2 id="releases-title">Release notes</h2>
+      <p>
+        Highlights from recent releases. For the complete list, see
+        <a href="https://github.com/duskglow/hikariterm/blob/main/CHANGELOG.md">CHANGELOG.md</a>
+        or <a href="https://github.com/duskglow/hikariterm/releases">GitHub Releases</a>.
+      </p>
+
+      <article class="release-card">
+        <div class="release-head">
+          <h3>Upcoming release</h3>
+          <span class="release-tag">Next</span>
+        </div>
+        <h4>Added</h4>
+        <ul>
+          <li>Show release notes from <code>latest.json</code> below the <strong>Check for updates</strong> button in <strong>Settings &rsaquo; About &amp; updates</strong>.</li>
+          <li>Built-in HikariTerm guide for the AI assistant, plus Linux distribution builds without the self-updater (<code>--no-default-features</code>).</li>
+          <li>Tab strip overflow scrolling for reaching tabs that don't fit on screen.</li>
+        </ul>
+        <h4>Security &amp; fixes</h4>
+        <ul>
+          <li><strong>SSH &amp; SFTP:</strong> strict SFTP path containment, symlink skipping, atomic temp-file transfers, full OpenSSH <code>known_hosts</code> parsing (<code>@revoked</code>, <code>@cert-authority</code>, hashed hosts), restrictive SSH key permissions, SFTP-first public-key installation, and removal of legacy AES-CBC ciphers.</li>
+          <li><strong>MCP:</strong> user-SID Windows named pipes with SDDL, <code>0700</code> per-UID Unix sockets with peer-credential checks, constant-time 32+ character HTTP tokens with strict <code>Host</code>/<code>Origin</code> checks, full-buffer secret redaction before search/slice, serialized permission prompts, and a hardened audit log.</li>
+          <li><strong>AI assistant:</strong> HTTPS required by default for non-loopback providers with an explicit per-provider <em>Allow unencrypted HTTP</em> opt-in for LAN servers such as <code>llama.cpp</code>, expanded single-pass secret redaction across user and assistant turns, and bounded response buffers.</li>
+          <li><strong>Terminal &amp; UI:</strong> paste sanitization, shell-aware quoting for dropped files, validated OSC 7 paths and external links, hardened Markdown rendering, bounded scrollback, and tighter Tauri CSP/capabilities.</li>
+        </ul>
+      </article>
+
+      <article class="release-card">
+        <div class="release-head">
+          <h3>Version 0.1.0</h3>
+          <span class="release-tag">Initial alpha</span>
+        </div>
+        <ul>
+          <li>First public alpha for Windows and Linux: auto-detected local shells, tabs and split panes, SSH with jump hosts and a key manager, drag-and-drop SFTP, AI terminal assistant with secret redaction, and a permission-gated MCP server.</li>
+        </ul>
+      </article>
     </section>
   </main>
 

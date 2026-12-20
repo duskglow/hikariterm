@@ -55,6 +55,9 @@ pub struct ProviderConfig {
     /// is small and it silently drops what doesn't fit, so callers sending a
     /// long prompt set this. `None` keeps the model's default.
     pub context_window: Option<u32>,
+    /// Affirmative opt-in to allow unencrypted `http://` for a non-loopback
+    /// address (e.g. a LAN llama.cpp server without TLS).
+    pub allow_insecure_http: bool,
 }
 
 impl ProviderConfig {
@@ -86,9 +89,9 @@ impl ProviderConfig {
         let local = url_is_local(&parsed);
         match parsed.scheme() {
             "https" => Ok(base),
-            "http" if local => Ok(base),
+            "http" if local || self.allow_insecure_http => Ok(base),
             "http" => Err(LlmError::Config(
-                "remote AI providers must use https:// so API keys and terminal output are encrypted"
+                "remote AI providers require https:// by default (enable “Allow unencrypted HTTP” on this provider for a LAN server without TLS)"
                     .into(),
             )),
             other => Err(LlmError::Config(format!(
@@ -236,6 +239,7 @@ mod tests {
             effort: None,
             max_tokens: None,
             context_window: None,
+            allow_insecure_http: false,
         }
     }
 
@@ -267,6 +271,18 @@ mod tests {
         assert!(cfg(ProviderKind::OpenAi, "http://127.0.0.1:1234/v1")
             .validated_base()
             .is_ok());
+        let mut lan = cfg(ProviderKind::OpenAi, "http://192.168.1.50:8080/v1");
+        assert!(lan.validated_base().is_err());
+        assert!(!is_local(&lan));
+        lan.allow_insecure_http = true;
+        assert!(lan.validated_base().is_ok());
+        assert!(!is_local(&lan));
+        let mut bad_creds = cfg(
+            ProviderKind::OpenAi,
+            "http://user:pass@192.168.1.50:8080/v1",
+        );
+        bad_creds.allow_insecure_http = true;
+        assert!(bad_creds.validated_base().is_err());
     }
 
     #[test]

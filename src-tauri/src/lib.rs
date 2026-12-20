@@ -5,6 +5,7 @@ mod mcp;
 mod settings;
 mod sftp;
 mod ssh;
+mod updates;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -151,6 +152,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            updates::latest_release_notes,
             commands::list_sessions,
             commands::open_local_session,
             commands::write_session,
