@@ -255,15 +255,24 @@ async fn local_endpoint_tools_and_permissions() {
     let _ = server.await;
 }
 
-async fn raw_http(port: u16, host: &str, auth: Option<&str>, body: &str) -> String {
+async fn raw_http(
+    port: u16,
+    host: &str,
+    auth: Option<&str>,
+    origin: Option<&str>,
+    body: &str,
+) -> String {
     let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port))
         .await
         .unwrap();
     let auth = auth
         .map(|a| format!("Authorization: {a}\r\n"))
         .unwrap_or_default();
+    let origin = origin
+        .map(|o| format!("Origin: {o}\r\n"))
+        .unwrap_or_default();
     let req = format!(
-        "POST /mcp HTTP/1.1\r\nHost: {host}\r\n{auth}Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST /mcp HTTP/1.1\r\nHost: {host}\r\n{auth}{origin}Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     s.write_all(req.as_bytes()).await.unwrap();
@@ -275,11 +284,27 @@ async fn raw_http(port: u16, host: &str, auth: Option<&str>, body: &str) -> Stri
 #[tokio::test(flavor = "multi_thread")]
 async fn http_requires_token_and_local_host() {
     let cancel = CancellationToken::new();
+    assert!(
+        serve_http(
+            Arc::new(Fake::default()),
+            HttpOptions {
+                port: 0,
+                token: "too-short".into(),
+            },
+            cancel.clone(),
+        )
+        .await
+        .is_err(),
+        "short HTTP bearer tokens must be rejected"
+    );
+
+    let token = "0123456789abcdef0123456789abcdef";
+    let bearer = format!("Bearer {token}");
     let addr = serve_http(
         Arc::new(Fake::default()),
         HttpOptions {
             port: 0,
-            token: "s3cret-token".into(),
+            token: token.into(),
         },
         cancel.clone(),
     )
@@ -289,18 +314,30 @@ async fn http_requires_token_and_local_host() {
     let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#;
     let host = format!("127.0.0.1:{port}");
 
-    assert!(raw_http(port, &host, None, init)
+    assert!(raw_http(port, &host, None, None, init)
         .await
         .starts_with("HTTP/1.1 401"));
-    assert!(raw_http(port, &host, Some("Bearer wrong"), init)
+    assert!(raw_http(port, &host, Some("Bearer wrong"), None, init)
         .await
         .starts_with("HTTP/1.1 401"));
-    let rebinding = raw_http(port, "evil.example", Some("Bearer s3cret-token"), init).await;
+    let rebinding = raw_http(port, "evil.example", Some(&bearer), None, init).await;
     assert!(
         !rebinding.starts_with("HTTP/1.1 200"),
         "foreign Host must be refused: {rebinding}"
     );
-    let ok = raw_http(port, &host, Some("Bearer s3cret-token"), init).await;
+    let with_origin = raw_http(
+        port,
+        &host,
+        Some(&bearer),
+        Some("https://evil.example"),
+        init,
+    )
+    .await;
+    assert!(
+        with_origin.starts_with("HTTP/1.1 403"),
+        "Origin header must be refused: {with_origin}"
+    );
+    let ok = raw_http(port, &host, Some(&bearer), None, init).await;
     assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
     assert!(ok.contains("hikariterm"), "{ok}");
     cancel.cancel();

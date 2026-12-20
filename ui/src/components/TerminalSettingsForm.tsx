@@ -221,8 +221,11 @@ function NumberInput(props: {
       precision={decimals}
       displayValue={value.toFixed(decimals)}
       onChange={(_, d) => {
-        const v = d.value ?? (d.displayValue !== undefined ? parseFloat(d.displayValue) : NaN);
-        if (Number.isFinite(v)) onCommit(Math.min(max, Math.max(min, v)));
+        let v = d.value ?? (d.displayValue !== undefined ? parseFloat(d.displayValue) : NaN);
+        if (Number.isFinite(v)) {
+          if (decimals === 0) v = Math.round(v);
+          onCommit(Math.min(max, Math.max(min, v)));
+        }
       }}
     />
   );

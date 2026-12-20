@@ -27,3 +27,4 @@ pub use transport::{SshTransport, TerminalRequest};
 
 /// Re-exported so callers do not need their own russh dependency.
 pub use russh::keys::ssh_key;
+pub use russh::Disconnect;

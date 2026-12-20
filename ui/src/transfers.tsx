@@ -59,7 +59,7 @@ interface ConflictRequest {
 export function TransfersProvider({ children }: { children: ReactNode }) {
   const [map, setMap] = useState<Map<number, TransferView>>(new Map());
   const [panelOpen, setPanelOpen] = useState(false);
-  const [conflict, setConflict] = useState<ConflictRequest | null>(null);
+  const [conflicts, setConflicts] = useState<ConflictRequest[]>([]);
   // Previous sample per transfer, for the speed estimate.
   const samples = useRef(new Map<number, { bytes: number; time: number; speed: number }>());
 
@@ -73,7 +73,11 @@ export function TransfersProvider({ children }: { children: ReactNode }) {
         const instant = ((t.bytes - prev.bytes) * 1000) / (now - prev.time);
         speed = prev.speed ? prev.speed * 0.7 + instant * 0.3 : instant;
       }
-      samples.current.set(t.id, { bytes: t.bytes, time: now, speed });
+      if (isFinished(t)) {
+        samples.current.delete(t.id);
+      } else {
+        samples.current.set(t.id, { bytes: t.bytes, time: now, speed });
+      }
       setMap((m) => new Map(m).set(t.id, { ...t, speed: isFinished(t) ? 0 : speed }));
     });
     return () => {
@@ -83,7 +87,7 @@ export function TransfersProvider({ children }: { children: ReactNode }) {
 
   const ask = useCallback(
     (names: string[], where: string) =>
-      new Promise<Conflict | null>((resolve) => setConflict({ names, where, resolve })),
+      new Promise<Conflict | null>((resolve) => setConflicts((q) => [...q, { names, where, resolve }])),
     [],
   );
 
@@ -128,9 +132,12 @@ export function TransfersProvider({ children }: { children: ReactNode }) {
   const transfers = useMemo(() => [...map.values()].sort((a, b) => b.id - a.id), [map]);
   const active = transfers.filter((t) => !isFinished(t)).length;
 
+  const conflict = conflicts[0] ?? null;
   const answer = (c: Conflict | null) => {
-    conflict?.resolve(c);
-    setConflict(null);
+    if (!conflict) return;
+    const head = conflict;
+    setConflicts((q) => q.filter((x) => x !== head));
+    head.resolve(c);
   };
 
   return (
@@ -156,7 +163,10 @@ export function TransfersProvider({ children }: { children: ReactNode }) {
                 ))}
                 {conflict && conflict.names.length > 8 && <li>and {conflict.names.length - 8} more</li>}
               </ul>
-              <p>Folders are merged; the choice applies to every file inside them too.</p>
+              <p>
+                With Replace or Skip existing, folders are merged and the choice applies to files inside them.
+                Keep both saves a separate copy with a numbered name.
+              </p>
             </DialogContent>
             <DialogActions>
               <Button appearance="secondary" onClick={() => answer(null)}>

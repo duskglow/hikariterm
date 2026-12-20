@@ -314,6 +314,8 @@ const ITERM_KEYS: Record<string, keyof Palette> = {
  * "schemes" in settings.json) or an iTerm2 `.itermcolors` file.
  * Throws with a readable message on bad input.
  */
+const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
 export function importSchemes(text: string, fallbackName: string): ColorScheme[] {
   const trimmed = text.trim();
   if (trimmed.startsWith("<")) return [importITerm(trimmed, fallbackName)];
@@ -324,6 +326,9 @@ export function importSchemes(text: string, fallbackName: string): ColorScheme[]
   } catch {
     throw new Error("Not valid JSON or .itermcolors XML.");
   }
+  if (!data || typeof data !== "object") {
+    throw new Error("Scheme must be a JSON object or array.");
+  }
   const obj = data as { schemes?: unknown };
   const list = Array.isArray(data) ? data : Array.isArray(obj.schemes) ? obj.schemes : [data];
   return list.map((item, i) =>
@@ -332,12 +337,20 @@ export function importSchemes(text: string, fallbackName: string): ColorScheme[]
 }
 
 function importWindowsTerminal(item: unknown, fallbackName: string): ColorScheme {
-  if (!item || typeof item !== "object") throw new Error("Scheme must be a JSON object.");
+  if (!item || typeof item !== "object" || Array.isArray(item)) {
+    throw new Error("Scheme must be a JSON object.");
+  }
   const src = item as Record<string, unknown>;
-  const out = blankScheme(typeof src.name === "string" ? src.name : fallbackName);
+  const out = blankScheme(typeof src.name === "string" && src.name.trim() ? src.name.trim() : fallbackName);
   for (const [wt, key] of Object.entries(WT_KEYS)) {
     const v = src[wt];
-    if (typeof v === "string") out[key] = v.toLowerCase();
+    if (typeof v === "string") {
+      const normalized = v.trim().toLowerCase();
+      if (!HEX_COLOR.test(normalized)) {
+        throw new Error(`"${out.name}" has invalid color value for ${wt}: "${v}".`);
+      }
+      out[key] = normalized;
+    }
   }
   return finish(out);
 }
@@ -351,19 +364,25 @@ function importITerm(xml: string, name: string): ColorScheme {
   const kids = Array.from(root.children);
   for (let i = 0; i < kids.length - 1; i++) {
     if (kids[i].tagName !== "key") continue;
-    const key = ITERM_KEYS[kids[i].textContent ?? ""];
+    const rawKey = kids[i].textContent ?? "";
+    if (!Object.hasOwn(ITERM_KEYS, rawKey)) continue;
+    const key = ITERM_KEYS[rawKey];
     const dict = kids[i + 1];
-    if (!key || dict.tagName !== "dict") continue;
-    const comp: Record<string, number> = {};
+    if (dict.tagName !== "dict") continue;
+    const comp: Record<string, number> = Object.create(null);
     const parts = Array.from(dict.children);
     for (let j = 0; j < parts.length - 1; j++) {
-      if (parts[j].tagName === "key")
-        comp[parts[j].textContent ?? ""] = parseFloat(parts[j + 1].textContent ?? "0");
+      if (parts[j].tagName === "key") {
+        const parsed = parseFloat(parts[j + 1].textContent ?? "0");
+        comp[parts[j].textContent ?? ""] = Number.isFinite(parsed) ? parsed : 0;
+      }
     }
-    const hex = (c: number | undefined) =>
-      Math.round(Math.min(1, Math.max(0, c ?? 0)) * 255)
+    const hex = (c: number | undefined) => {
+      const n = c !== undefined && Number.isFinite(c) ? c : 0;
+      return Math.round(Math.min(1, Math.max(0, n)) * 255)
         .toString(16)
         .padStart(2, "0");
+    };
     out[key] = `#${hex(comp["Red Component"])}${hex(comp["Green Component"])}${hex(comp["Blue Component"])}`;
   }
   return finish(out);

@@ -39,6 +39,7 @@ import { useAssistant, type Turn } from "../ai/assistant";
 import { isShellLang, parseBlocks, parseInline, type Inline } from "../ai/markdown";
 import { BUILTIN_PRESETS } from "../ai/presets";
 import { useSettings } from "../config/store";
+import { isLocalAddress, sanitizePaste, validateExternalUrl } from "../paste";
 import { terminals } from "../terminals";
 
 const useStyles = makeStyles({
@@ -242,9 +243,13 @@ export function AssistantPanel({
     const up = () => {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      el.removeEventListener("lostpointercapture", up);
     };
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+    el.addEventListener("lostpointercapture", up);
   };
 
   return (
@@ -429,17 +434,6 @@ export function AssistantPanel({
   );
 }
 
-/** Mirrors hikari_llm::is_local for the notice. */
-function isLocalAddress(baseUrl: string, kind: string): boolean {
-  if (!baseUrl.trim()) return kind === "ollama";
-  try {
-    const host = new URL(baseUrl).hostname.replace(/^\[|\]$/g, "").toLowerCase();
-    return host === "localhost" || host === "::1" || host.startsWith("127.");
-  } catch {
-    return false;
-  }
-}
-
 function AttachmentCard({
   label,
   text,
@@ -487,7 +481,10 @@ function AnswerView({ turn }: { turn: Turn }) {
 
   const insert = (code: string) => {
     if (!terminal || !turn.paneId) return;
-    const text = code.replace(/\n+$/, "");
+    // Strip control/escape sequences (including \x1b[201~ bracketed-paste
+    // breakout) and trailing blank/whitespace-only lines before pasting.
+    const text = sanitizePaste(code).replace(/(?:\n[ \t]*)+$/, "");
+    if (!text) return;
     if (text.includes("\n") && !terminal.bracketedPaste()) {
       setConfirmInsert(text);
       return;
@@ -548,8 +545,13 @@ function AnswerView({ turn }: { turn: Turn }) {
           <DialogBody>
             <DialogTitle>Insert several lines?</DialogTitle>
             <DialogContent>
-              This shell doesn't protect pasted text, so every line except the last runs as soon as it's
-              inserted. Review the commands first, or copy them and insert one at a time.
+              <p style={{ marginTop: 0 }}>
+                This shell doesn't protect pasted text, so every line except the last runs as soon as it's
+                inserted. Review the exact commands below first, or copy them and insert one at a time.
+              </p>
+              <pre className={styles.pre} style={{ maxHeight: 180, overflow: "auto" }}>
+                {confirmInsert}
+              </pre>
             </DialogContent>
             <DialogActions>
               <Button appearance="secondary" onClick={() => setConfirmInsert(null)}>
@@ -652,12 +654,15 @@ function renderInline(nodes: Inline[], codeClass: string): ReactNode {
         return <strong key={i}>{renderInline(n.children, codeClass)}</strong>;
       case "italic":
         return <em key={i}>{renderInline(n.children, codeClass)}</em>;
-      case "link":
+      case "link": {
+        const safe = validateExternalUrl(n.href);
+        if (!safe) return <Fragment key={i}>{n.text}</Fragment>;
         return (
-          <Link key={i} onClick={() => void openUrl(n.href)} title={n.href}>
+          <Link key={i} onClick={() => void openUrl(safe).catch(() => {})} title={safe}>
             {n.text}
           </Link>
         );
+      }
     }
   });
 }

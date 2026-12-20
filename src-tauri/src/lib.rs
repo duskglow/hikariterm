@@ -57,7 +57,7 @@ impl AppState {
         let data_dir = store
             .as_ref()
             .map(|s| s.dir().to_path_buf())
-            .unwrap_or_else(|| std::env::temp_dir().join("hikariterm"));
+            .unwrap_or_else(fallback_data_dir);
         Self {
             sessions: SessionManager::new(),
             detected_shells: hikari_pty::detect_shells(),
@@ -74,6 +74,22 @@ impl AppState {
             mcp: mcp::McpState::default(),
         }
     }
+}
+
+/// Creates a private, unpredictable fallback directory when no OS config
+/// directory exists, avoiding a shared predictable `/tmp/hikariterm` path.
+fn fallback_data_dir() -> PathBuf {
+    let mut bytes = [0u8; 16];
+    let _ = getrandom::fill(&mut bytes);
+    let suffix: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let dir = std::env::temp_dir().join(format!("hikariterm-{suffix}"));
+    let _ = std::fs::create_dir_all(&dir);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    dir
 }
 
 /// The updater runs only when it was compiled in (the `self-update`

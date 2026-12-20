@@ -43,6 +43,16 @@ impl Utf8Decoder {
         }
         out
     }
+
+    /// Flushes any trailing incomplete UTF-8 sequence at end-of-stream as U+FFFD.
+    pub fn flush(&mut self) -> String {
+        if self.pending.is_empty() {
+            String::new()
+        } else {
+            self.pending.clear();
+            "\u{FFFD}".to_string()
+        }
+    }
 }
 
 #[cfg(test)]
@@ -64,5 +74,13 @@ mod tests {
     fn invalid_bytes_become_replacement() {
         let mut d = Utf8Decoder::new();
         assert_eq!(d.decode(b"a\xffb"), "a\u{FFFD}b");
+    }
+
+    #[test]
+    fn flush_emits_replacement_for_trailing_incomplete() {
+        let mut d = Utf8Decoder::new();
+        assert_eq!(d.decode(&[0xE2, 0x82]), "");
+        assert_eq!(d.flush(), "\u{FFFD}");
+        assert_eq!(d.flush(), "");
     }
 }

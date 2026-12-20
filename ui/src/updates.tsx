@@ -35,11 +35,17 @@ function subscribe(l: () => void) {
 
 let infoPromise: Promise<AppInfo> | null = null;
 export function loadAppInfo(): Promise<AppInfo> {
-  infoPromise ??= api.appInfo().then((i) => {
-    info = i;
-    listeners.forEach((l) => l());
-    return i;
-  });
+  infoPromise ??= api
+    .appInfo()
+    .then((i) => {
+      info = i;
+      listeners.forEach((l) => l());
+      return i;
+    })
+    .catch((e) => {
+      infoPromise = null;
+      throw e;
+    });
   return infoPromise;
 }
 
@@ -49,19 +55,31 @@ export function useUpdates(): { state: UpdateState; info: AppInfo | null } {
   return { state: s, info: i };
 }
 
+let checkingInFlight = false;
+
 /** Asks the update server for a newer version. Quiet checks keep errors out of sight. */
 export async function checkForUpdates(quiet = false): Promise<void> {
-  if (state.kind === "checking" || state.kind === "downloading" || state.kind === "installing") return;
-  const { updater } = await loadAppInfo();
-  if (!updater) return;
+  if (
+    checkingInFlight ||
+    state.kind === "checking" ||
+    state.kind === "downloading" ||
+    state.kind === "installing"
+  ) {
+    return;
+  }
+  checkingInFlight = true;
   const before = state;
-  set({ kind: "checking" });
   try {
+    const { updater } = await loadAppInfo();
+    if (!updater) return;
+    set({ kind: "checking" });
     const update = await check();
     if (before.kind === "available") await before.update.close().catch(() => {});
     set(update ? { kind: "available", update } : { kind: "none", checkedAt: Date.now() });
   } catch (e) {
     set(quiet ? before : { kind: "error", during: "check", message: String(e) });
+  } finally {
+    checkingInFlight = false;
   }
 }
 

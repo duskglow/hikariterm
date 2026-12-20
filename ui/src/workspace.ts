@@ -111,6 +111,8 @@ function reducer(s: WorkspaceState, a: Action): WorkspaceState {
       };
     }
     case "split": {
+      const targetTab = s.tabs.find((t) => t.id === a.tabId);
+      if (!targetTab || !leafIds(targetTab.root).includes(a.paneId)) return s;
       const pane = newPane(a.launch);
       return {
         ...s,

@@ -169,6 +169,7 @@ export function FilesPanel({ pane, width, dropping, onResize, onClose, onPathCha
 
   // Pick the starting folder for this session.
   useEffect(() => {
+    let live = true;
     setEntries(null);
     setError(null);
     if (sessionId === undefined) {
@@ -178,9 +179,15 @@ export function FilesPanel({ pane, width, dropping, onResize, onClose, onPathCha
     const remembered = lastPath.get(sessionId);
     if (remembered) go(remembered);
     else
-      api.sftpHome(sessionId).then(go, (e) => {
-        setError(String(e));
-      });
+      api.sftpHome(sessionId).then(
+        (p) => live && go(p),
+        (e) => {
+          if (live) setError(String(e));
+        },
+      );
+    return () => {
+      live = false;
+    };
   }, [sessionId, go]);
 
   const load = useCallback(() => {
@@ -286,9 +293,13 @@ export function FilesPanel({ pane, width, dropping, onResize, onClose, onPathCha
     const up = () => {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      el.removeEventListener("lostpointercapture", up);
     };
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+    el.addEventListener("lostpointercapture", up);
   };
 
   const connected = sessionId !== undefined;
@@ -330,7 +341,10 @@ export function FilesPanel({ pane, width, dropping, onResize, onClose, onPathCha
               />
             </Tooltip>
             <Tooltip content="Home folder" relationship="label">
-              <ToolbarButton icon={<HomeRegular />} onClick={() => void api.sftpHome(sessionId).then(go)} />
+              <ToolbarButton
+                icon={<HomeRegular />}
+                onClick={() => void api.sftpHome(sessionId).then(go, (e) => setError(String(e)))}
+              />
             </Tooltip>
             {pane?.cwd && (
               <Tooltip content={`Terminal's folder (${pane.cwd})`} relationship="label">
@@ -343,13 +357,16 @@ export function FilesPanel({ pane, width, dropping, onResize, onClose, onPathCha
             <Tooltip content="New folder" relationship="label">
               <ToolbarButton
                 icon={<FolderAddRegular />}
-                onClick={() =>
+                disabled={path === null}
+                onClick={() => {
+                  if (path === null) return;
+                  const dir = path;
                   setNameDialog({
                     title: "New folder",
                     initial: "",
-                    onOk: (name) => void runOp(() => api.sftpMkdir(sessionId, joinRemote(path!, name))),
-                  })
-                }
+                    onOk: (name) => void runOp(() => api.sftpMkdir(sessionId, joinRemote(dir, name))),
+                  });
+                }}
               />
             </Tooltip>
             <Menu>
@@ -432,7 +449,18 @@ export function FilesPanel({ pane, width, dropping, onResize, onClose, onPathCha
                   .filter(Boolean)
                   .join(" · ")}
                 onClick={(ev) => onRowClick(ev, e)}
-                onDoubleClick={() => (e.kind === "dir" ? go(e.path) : void downloadSelected([e]))}
+                onDoubleClick={() => {
+                  if (e.kind === "dir") go(e.path);
+                  else if (e.kind === "symlink") {
+                    // Try navigating into the symlink target; if it's a file, fall back to downloading it.
+                    void api.sftpList(sessionId, e.path).then(
+                      () => go(e.path),
+                      () => void downloadSelected([e]),
+                    );
+                  } else {
+                    void downloadSelected([e]);
+                  }
+                }}
               >
                 {e.kind === "dir" ? (
                   <FolderRegular />
@@ -476,7 +504,14 @@ function NameDialog({
   onClose: () => void;
 }) {
   const [value, setValue] = useState(initial);
-  const valid = value.trim() !== "" && !value.includes("/");
+  const trimmed = value.trim();
+  const invalidReason =
+    trimmed === "." || trimmed === ".."
+      ? 'Name cannot be "." or ".."'
+      : /[\\/\0]/.test(value)
+        ? "Names cannot contain / or \\"
+        : undefined;
+  const valid = trimmed !== "" && !invalidReason;
   return (
     <Dialog open onOpenChange={(_, d) => !d.open && onClose()}>
       <DialogSurface style={{ maxWidth: 420 }}>
@@ -484,17 +519,14 @@ function NameDialog({
           onSubmit={(e) => {
             e.preventDefault();
             if (!valid) return;
-            onOk(value.trim());
+            onOk(trimmed);
             onClose();
           }}
         >
           <DialogBody>
             <DialogTitle>{title}</DialogTitle>
             <DialogContent>
-              <Field
-                label="Name"
-                validationMessage={value.includes("/") ? "Names cannot contain /" : undefined}
-              >
+              <Field label="Name" validationMessage={invalidReason}>
                 <Input value={value} onChange={(_, d) => setValue(d.value)} autoFocus />
               </Field>
             </DialogContent>

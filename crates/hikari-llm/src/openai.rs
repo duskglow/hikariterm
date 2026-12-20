@@ -22,7 +22,12 @@ pub(crate) fn request_body(cfg: &ProviderConfig, system: &str, messages: &[ChatM
 }
 
 fn authorize(req: reqwest::RequestBuilder, cfg: &ProviderConfig) -> reqwest::RequestBuilder {
-    match cfg.api_key.as_deref().filter(|k| !k.trim().is_empty()) {
+    match cfg
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
         Some(k) => req.bearer_auth(k),
         None => req,
     }
@@ -34,8 +39,9 @@ pub(crate) async fn chat(
     messages: &[ChatMessage],
     on_event: &mut (dyn FnMut(StreamEvent) + Send),
 ) -> Result<(), LlmError> {
+    let base = cfg.validated_base()?;
     let req = http_client()
-        .post(format!("{}/chat/completions", cfg.base()))
+        .post(format!("{base}/chat/completions"))
         .json(&request_body(cfg, system, messages));
     let resp = authorize(req, cfg).send().await?;
     if !resp.status().is_success() {
@@ -44,6 +50,8 @@ pub(crate) async fn chat(
 
     let mut model_sent = false;
     let mut thinking_sent = false;
+    let mut saw_event = false;
+    let mut saw_done = false;
     let mut stop_reason = None;
     let mut usage = (None, None);
     for_each_line(resp, |line| {
@@ -51,11 +59,13 @@ pub(crate) async fn chat(
             return Ok(true);
         };
         if data == "[DONE]" {
+            saw_done = true;
             return Ok(false);
         }
         let Ok(v) = serde_json::from_str::<Value>(data) else {
             return Ok(true);
         };
+        saw_event = true;
         if let Some(msg) = v.pointer("/error/message").and_then(Value::as_str) {
             return Err(LlmError::Api {
                 status: 500,
@@ -100,6 +110,12 @@ pub(crate) async fn chat(
     })
     .await?;
 
+    if !saw_event || (!saw_done && stop_reason.is_none()) {
+        return Err(LlmError::Protocol(
+            "the response stream ended unexpectedly".into(),
+        ));
+    }
+
     on_event(StreamEvent::Done {
         stop_reason,
         input_tokens: usage.0,
@@ -109,13 +125,19 @@ pub(crate) async fn chat(
 }
 
 pub(crate) async fn list_models(cfg: &ProviderConfig) -> Result<Vec<String>, LlmError> {
-    let resp = authorize(http_client().get(format!("{}/models", cfg.base())), cfg)
-        .send()
-        .await?;
+    let base = cfg.validated_base()?;
+    let resp = authorize(
+        http_client()
+            .get(format!("{base}/models"))
+            .timeout(std::time::Duration::from_secs(30)),
+        cfg,
+    )
+    .send()
+    .await?;
     if !resp.status().is_success() {
         return Err(api_error(resp).await);
     }
-    let v: Value = resp.json().await?;
+    let v = crate::error::read_bounded_json(resp, 4 * 1024 * 1024).await?;
     Ok(v["data"]
         .as_array()
         .map(|a| {

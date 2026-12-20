@@ -1,7 +1,7 @@
 //! The MCP request handler for one connection.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
@@ -22,11 +22,37 @@ help debug what happened there. The user approves access to each session in a di
 denied, tell the user rather than retrying. Reading is the normal mode: suggest commands for the user \
 to run. send_input only works if the user turned on write access, and every input is shown to them first.";
 
+fn sanitize_label(raw: &str, max_chars: usize, fallback: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && !is_bidi_or_invisible(*c))
+        .take(max_chars)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn is_bidi_or_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
+}
+
 pub struct McpServer<B: Backend> {
     backend: Arc<B>,
     connection: u64,
     transport: &'static str,
-    announced: AtomicBool,
+    /// Frozen on the first `initialize` (or first tool call) so a client
+    /// cannot rename itself mid-connection to spoof approval dialogs or logs.
+    client: OnceLock<Client>,
 }
 
 impl<B: Backend> McpServer<B> {
@@ -35,7 +61,7 @@ impl<B: Backend> McpServer<B> {
             backend,
             connection: NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed),
             transport,
-            announced: AtomicBool::new(false),
+            client: OnceLock::new(),
         }
     }
 
@@ -43,24 +69,26 @@ impl<B: Backend> McpServer<B> {
         self.connection
     }
 
-    fn client(&self, context: &RequestContext<RoleServer>) -> Client {
-        let info = context.peer.peer_info();
-        let client = Client {
-            connection: self.connection,
-            name: info
-                .as_ref()
-                .map(|i| i.client_info.name.clone())
-                .unwrap_or_else(|| "unknown client".into()),
-            version: info
-                .as_ref()
-                .map(|i| i.client_info.version.clone())
-                .unwrap_or_default(),
-            transport: self.transport,
-        };
-        if !self.announced.swap(true, Ordering::Relaxed) {
-            self.backend.connected(&client);
-        }
-        client
+    fn freeze_client(&self, context: &RequestContext<RoleServer>) -> Client {
+        self.client
+            .get_or_init(|| {
+                let info = context.peer.peer_info();
+                let client = Client {
+                    connection: self.connection,
+                    name: info
+                        .as_ref()
+                        .map(|i| sanitize_label(&i.client_info.name, 64, "unknown client"))
+                        .unwrap_or_else(|| "unknown client".into()),
+                    version: info
+                        .as_ref()
+                        .map(|i| sanitize_label(&i.client_info.version, 32, ""))
+                        .unwrap_or_default(),
+                    transport: self.transport,
+                };
+                self.backend.connected(&client);
+                client
+            })
+            .clone()
     }
 }
 
@@ -110,9 +138,15 @@ impl<B: Backend> ServerHandler for McpServer<B> {
         request: InitializeRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<InitializeResult, McpError> {
+        if self.client.get().is_some() {
+            return Err(McpError::invalid_request(
+                "connection is already initialized",
+                None,
+            ));
+        }
         context.peer.set_peer_info(request.clone());
         let result = self.negotiate_initialize(&request);
-        self.client(&context);
+        self.freeze_client(&context);
         result
     }
 
@@ -129,7 +163,7 @@ impl<B: Backend> ServerHandler for McpServer<B> {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
-        let client = self.client(&context);
+        let client = self.freeze_client(&context);
         let args = request.arguments.clone().unwrap_or_default();
         let b = &self.backend;
         let result: Result<String, ToolError> = async {

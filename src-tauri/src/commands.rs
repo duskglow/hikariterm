@@ -40,7 +40,13 @@ pub(crate) fn channel_sink(channel: Channel<SessionEvent>) -> EventSink {
                 }
                 SessionEvent::Data { data }
             }
-            TransportEvent::Exit(code) => SessionEvent::Exit { code },
+            TransportEvent::Exit(code) => {
+                let tail = decoder.lock().flush();
+                if !tail.is_empty() {
+                    let _ = channel.send(SessionEvent::Data { data: tail });
+                }
+                SessionEvent::Exit { code }
+            }
             TransportEvent::Error(message) => SessionEvent::Error { message },
         };
         let _ = channel.send(msg);
@@ -109,8 +115,16 @@ pub fn resize_session(
 
 #[tauri::command]
 pub fn close_session(state: State<'_, AppState>, id: SessionId) -> CmdResult<()> {
-    state.ssh_connections.lock().remove(&id);
+    state.transfers.remove_session(id);
     state.sftp.lock().remove(&id);
+    if let Some(conn) = state.ssh_connections.lock().remove(&id) {
+        tauri::async_runtime::spawn(async move {
+            let _ = conn
+                .handle
+                .disconnect(hikari_ssh::Disconnect::ByApplication, "", "en")
+                .await;
+        });
+    }
     state.sessions.close(id).map_err(err)
 }
 

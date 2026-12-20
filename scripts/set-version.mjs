@@ -25,7 +25,13 @@ function edit(file, change) {
 }
 
 // Only the [workspace.package] version, not dependency versions.
-edit("Cargo.toml", (s) => s.replace(/(\[workspace\.package\][^[]*?\nversion = )"[^"]*"/, `$1"${version}"`));
+edit("Cargo.toml", (s) =>
+  s.replace(/(\[workspace\.package\](?:[\s\S]*?)\nversion = )"[^"]*"/, (m, prefix) => {
+    // Ensure we didn't cross into another [section] header.
+    if (/\n\[/.test(prefix.slice("[workspace.package]".length))) return m;
+    return `${prefix}"${version}"`;
+  }),
+);
 edit("src-tauri/tauri.conf.json", (s) => s.replace(/("version": )"[^"]*"/, `$1"${version}"`));
 edit("ui/package.json", (s) => s.replace(/("version": )"[^"]*"/, `$1"${version}"`));
 

@@ -66,6 +66,36 @@ impl ProviderConfig {
         };
         b.trim_end_matches('/').to_string()
     }
+
+    /// Validates the provider base URL: rejects embedded credentials/query/fragment
+    /// and requires HTTPS for non-local endpoints.
+    pub fn validated_base(&self) -> Result<String, LlmError> {
+        let base = self.base();
+        let parsed = url::Url::parse(&base)
+            .map_err(|_| LlmError::Config(format!("invalid provider address: {base}")))?;
+        if !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+        {
+            return Err(LlmError::Config(
+                "provider address must not contain embedded credentials, query parameters, or fragments"
+                    .into(),
+            ));
+        }
+        let local = url_is_local(&parsed);
+        match parsed.scheme() {
+            "https" => Ok(base),
+            "http" if local => Ok(base),
+            "http" => Err(LlmError::Config(
+                "remote AI providers must use https:// so API keys and terminal output are encrypted"
+                    .into(),
+            )),
+            other => Err(LlmError::Config(format!(
+                "unsupported provider URL scheme “{other}”"
+            ))),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,6 +158,8 @@ pub fn http_client() -> &'static reqwest::Client {
         let _ = rustls::crypto::ring::default_provider().install_default();
         reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(60))
+            .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("HikariTerm/", env!("CARGO_PKG_VERSION")))
             .build()
             .expect("HTTP client")
@@ -171,16 +203,24 @@ pub async fn list_models(cfg: &ProviderConfig) -> Result<Vec<String>, LlmError> 
     Ok(models)
 }
 
+fn url_is_local(u: &url::Url) -> bool {
+    match u.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(url::Host::Domain(d)) => {
+            let d = d.to_ascii_lowercase();
+            d == "localhost" || d.ends_with(".localhost")
+        }
+        None => false,
+    }
+}
+
 /// True when the provider's address is this machine, so text sent to it
 /// never leaves the computer.
 pub fn is_local(cfg: &ProviderConfig) -> bool {
     url::Url::parse(&cfg.base())
         .ok()
-        .and_then(|u| {
-            u.host_str()
-                .map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())
-        })
-        .is_some_and(|h| h == "localhost" || h == "::1" || h.starts_with("127."))
+        .is_some_and(|u| url_is_local(&u))
 }
 
 #[cfg(test)]
@@ -212,6 +252,21 @@ mod tests {
             ProviderKind::Ollama,
             "http://gpu-box:11434"
         )));
+        assert!(!is_local(&cfg(
+            ProviderKind::OpenAi,
+            "https://127.evil.com/v1"
+        )));
+        assert!(cfg(ProviderKind::OpenAi, "http://api.example.com/v1")
+            .validated_base()
+            .is_err());
+        assert!(
+            cfg(ProviderKind::OpenAi, "https://user:pass@api.example.com/v1")
+                .validated_base()
+                .is_err()
+        );
+        assert!(cfg(ProviderKind::OpenAi, "http://127.0.0.1:1234/v1")
+            .validated_base()
+            .is_ok());
     }
 
     #[test]

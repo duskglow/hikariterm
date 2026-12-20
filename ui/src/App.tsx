@@ -2,6 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Button,
   Caption1,
+  Dialog,
+  DialogActions,
+  DialogBody,
+  DialogContent,
+  DialogSurface,
+  DialogTitle,
   FluentProvider,
   makeStyles,
   Menu,
@@ -41,6 +47,7 @@ import {
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api } from "./api";
 import { SettingsProvider, useSettings } from "./config/store";
+import { quotePathForShell, type ShellFamily } from "./paste";
 import { isFinished, TransfersProvider, useTransfers } from "./transfers";
 import { FilesPanel } from "./components/FilesPanel";
 import { TransfersPanel } from "./components/TransfersPanel";
@@ -57,7 +64,7 @@ import { AssistantProvider, tidyOutput, useAssistant } from "./ai/assistant";
 import { terminals } from "./terminals";
 import { PromptHost } from "./components/PromptHost";
 import { McpHost, McpProvider, McpStatusButton } from "./mcp";
-import { UpdateButton, useStartupUpdateCheck } from "./updates";
+import { UpdateButton, useStartupUpdateCheck, useUpdates } from "./updates";
 import { SettingsPage, type Section as SettingsSection } from "./components/SettingsPage";
 import { Sidebar, type OpenWhere } from "./components/Sidebar";
 
@@ -210,10 +217,22 @@ const loadFilesWidth = () => {
   }
 };
 
-/** Quotes a local path for pasting into a shell. */
-const quotePath = (p: string) => (/[\s"'&|;()<>^%$`]/.test(p) ? `"${p.replace(/"/g, '\\"')}"` : p);
+/** Determines shell quoting family from profile metadata. */
+function shellFamilyFor(profile: Profile | undefined): ShellFamily {
+  const hint = `${profile?.icon ?? ""} ${profile?.command ?? ""} ${profile?.id ?? ""}`.toLowerCase();
+  if (hint.includes("powershell") || hint.includes("pwsh")) return "powershell";
+  if (hint.includes("cmd.exe") || profile?.icon === "cmd" || profile?.id === "cmd") return "cmd";
+  return "posix";
+}
 
 type DropTarget = { kind: "files" } | { kind: "pane"; paneId: string } | null;
+
+interface PendingUpload {
+  sessionId: number;
+  hostLabel: string;
+  paths: string[];
+  dir: string;
+}
 
 function Main() {
   const styles = useStyles();
@@ -225,31 +244,53 @@ function Main() {
   const filesOpen = dock === "files";
   const [filesWidth, setFilesWidth] = useState(loadFilesWidth);
   const [dropTarget, setDropTarget] = useState<DropTarget>(null);
+  const [pendingUpload, setPendingUpload] = useState<PendingUpload | null>(null);
+  const [launchError, setLaunchError] = useState<string | null>(null);
   /** Folder shown in the Files panel per backend session id. */
   const filesPath = useRef(new Map<number, string>());
-  const { ready, config, visibleProfiles, defaultProfile, updateConfig, warnings, dismissWarnings } =
-    settings;
+  const {
+    ready,
+    config,
+    profiles,
+    visibleProfiles,
+    defaultProfile,
+    updateConfig,
+    warnings,
+    dismissWarnings,
+  } = settings;
   const ws = useWorkspace();
   const { tabs, panes, activeTab } = ws.state;
   const [showSettings, setShowSettings] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>();
   const bodyRef = useRef<HTMLDivElement>(null);
   useStartupUpdateCheck(ready && config.general.check_updates);
+  const { info: appInfo } = useUpdates();
+
+  // Prune filesPath entries for sessions that are no longer open.
+  useEffect(() => {
+    const activeIds = new Set<number>();
+    for (const p of Object.values(panes)) {
+      if (p.session?.id !== undefined) activeIds.add(p.session.id);
+    }
+    for (const id of filesPath.current.keys()) {
+      if (!activeIds.has(id)) filesPath.current.delete(id);
+    }
+  }, [panes]);
 
   const active = tabs.find((t) => t.id === activeTab);
   const focusedPane = active ? panes[active.focused] : undefined;
   const sidebar = config.general.show_sidebar;
 
   // ------------------------------------------------------ AI assistant
-  const askState = useRef({ panes, config, tree: settings.tree });
-  askState.current = { panes, config, tree: settings.tree };
+  const askState = useRef({ panes, config, tree: settings.tree, os: appInfo?.os });
+  askState.current = { panes, config, tree: settings.tree, os: appInfo?.os };
   const { setAttachment } = assistant;
 
   /** Opens the assistant with the pane's selection (if any) and recent output. */
   const askAbout = useCallback(
     async (paneId: string) => {
       setDock("ai");
-      const { panes, config } = askState.current;
+      const { panes, config, os } = askState.current;
       const pane = panes[paneId];
       const selection = terminals.get(paneId)?.selection() ?? "";
       if (!pane || !selection.trim()) return;
@@ -257,12 +298,22 @@ function Main() {
       let context: string | null = null;
       const n = config.ai.context_lines;
       if (n > 0) context = tidyOutput(terminals.get(paneId)?.recentLines(n) ?? []) || null;
+      const osLabel =
+        os === "windows"
+          ? "Windows"
+          : os === "linux"
+            ? "Linux"
+            : os === "macos"
+              ? "macOS"
+              : navigator.userAgent.includes("Windows")
+                ? "Windows"
+                : "Linux";
       const source =
         l.kind === "ssh"
           ? config.ai.include_hostname
             ? `SSH session to ${l.target.user}@${l.target.host}`
             : "an SSH session to a remote server"
-          : `local ${l.title} on Windows`;
+          : `local ${l.title} on ${osLabel}`;
       const label = l.kind === "ssh" ? `${l.target.user}@${l.target.host}` : l.title;
       setAttachment({ selection, context, source, label, paneId, savedSessionId: l.savedSessionId });
     },
@@ -289,9 +340,11 @@ function Main() {
         return;
       }
       const from = ws.state.panes[tab.focused];
+      const targetLaunch = launch ?? from?.launch;
+      if (!targetLaunch) return;
       const body = bodyRef.current;
       const d = dir === "auto" ? autoDirFor(tab, body?.clientWidth ?? 1, body?.clientHeight ?? 1) : dir;
-      ws.split(tab.id, tab.focused, d, launch ?? from.launch);
+      ws.split(tab.id, tab.focused, d, targetLaunch);
     },
     [ws],
   );
@@ -299,7 +352,14 @@ function Main() {
   const openSaved = useCallback(
     (s: SavedSession, where: OpenWhere) => {
       setShowSettings(false);
-      const launch = launchFromSaved(s, settings.tree);
+      setLaunchError(null);
+      let launch: Launch;
+      try {
+        launch = launchFromSaved(s, settings.tree);
+      } catch (e) {
+        setLaunchError(e instanceof Error ? e.message : String(e));
+        return;
+      }
       if (where === "tab") ws.openTab(launch);
       else split(where === "right" ? "row" : "column", launch);
     },
@@ -312,12 +372,17 @@ function Main() {
   );
 
   // App-wide keyboard shortcuts.
+  const shortcutStateRef = useRef({ ws, split, defaultProfile, showSettings, toggleSidebar, askAbout });
+  shortcutStateRef.current = { ws, split, defaultProfile, showSettings, toggleSidebar, askAbout };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Do not close panes or move focus behind an open modal dialog.
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       const action = matchShortcut(e);
       if (!action) return;
       e.preventDefault();
       e.stopPropagation();
+      const { ws, split, defaultProfile, showSettings, toggleSidebar, askAbout } = shortcutStateRef.current;
       const tab = ws.state.tabs.find((t) => t.id === ws.state.activeTab);
       switch (action) {
         case "new-tab": {
@@ -377,7 +442,7 @@ function Main() {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [ws, split, defaultProfile, showSettings, toggleSidebar]);
+  }, []);
 
   const tabTitle = (t: TabState) => {
     const p = panes[t.focused];
@@ -398,6 +463,10 @@ function Main() {
   panesRef.current = panes;
   const focusedRef = useRef(focusedPane);
   focusedRef.current = focusedPane;
+  const profilesRef = useRef(profiles);
+  profilesRef.current = profiles;
+  const filesOpenRef = useRef(filesOpen);
+  filesOpenRef.current = filesOpen;
 
   const targetAt = useCallback((x: number, y: number): DropTarget => {
     const el = document.elementFromPoint(x / window.devicePixelRatio, y / window.devicePixelRatio);
@@ -406,10 +475,14 @@ function Main() {
     return paneId ? { kind: "pane", paneId } : null;
   }, []);
 
-  /** Remote folder an upload to this pane goes to. */
+  /** Remote folder an upload to this pane goes to. Prefers the Files panel when open. */
   const uploadDir = useCallback(async (p: PaneState): Promise<string | null> => {
     const id = p.session?.id;
     if (id === undefined) return null;
+    if (filesOpenRef.current) {
+      const explicit = filesPath.current.get(id);
+      if (explicit) return explicit;
+    }
     return p.cwd ?? filesPath.current.get(id) ?? (await api.sftpHome(id).catch(() => null));
   }, []);
 
@@ -419,34 +492,47 @@ function Main() {
     const unlisten = getCurrentWebview().onDragDropEvent((event) => {
       const e = event.payload;
       if (e.type === "leave") {
+        paths = [];
         setDropTarget(null);
         return;
       }
-      if (e.type === "enter") paths = e.paths;
+      if (e.type === "enter") paths = [...e.paths];
       const target = targetAt(e.position.x, e.position.y);
       if (e.type !== "drop") {
         setDropTarget(target);
         return;
       }
       setDropTarget(null);
-      if (e.paths.length) paths = e.paths;
-      if (!target || paths.length === 0) return;
+      const dropped = e.paths.length ? [...e.paths] : [...paths];
+      paths = [];
+      if (!target || dropped.length === 0) return;
       if (target.kind === "files") {
         const p = focusedRef.current;
         const id = p?.session?.id;
         const dir = id !== undefined ? filesPath.current.get(id) : undefined;
-        if (id !== undefined && dir) void upload(id, paths, dir);
+        if (id !== undefined && dir) void upload(id, dropped, dir);
         return;
       }
       const pane = panesRef.current[target.paneId];
       if (!pane?.session || pane.exited) return;
       if (pane.launch.kind === "ssh") {
         const sessionId = pane.session.id;
+        const hostLabel = `${pane.launch.target.user}@${pane.launch.target.host}`;
         void uploadDir(pane).then((dir) => {
-          if (dir) void upload(sessionId, paths, dir);
+          // Confirm the destination folder when dropping onto a terminal pane so
+          // untrusted OSC 7 terminal output cannot silently redirect uploads.
+          if (dir) setPendingUpload({ sessionId, hostLabel, paths: dropped, dir });
         });
       } else {
-        void api.writeSession(pane.session.id, paths.map(quotePath).join(" ") + " ");
+        const localProfileId = pane.launch.profileId;
+        const prof = profilesRef.current.find((p) => p.id === localProfileId);
+        const family = shellFamilyFor(prof);
+        const text =
+          dropped
+            .map((p) => quotePathForShell(p, family))
+            .filter(Boolean)
+            .join(" ") + " ";
+        terminals.get(pane.id)?.paste(text);
       }
     });
     return () => {
@@ -532,8 +618,10 @@ function Main() {
                         icon={<SplitVerticalRegular />}
                         secondaryContent="Alt+Shift+="
                         onClick={() => {
+                          const p = panes[t.focused];
+                          if (!p) return;
                           ws.selectTab(t.id);
-                          ws.split(t.id, t.focused, "row", panes[t.focused].launch);
+                          ws.split(t.id, t.focused, "row", p.launch);
                         }}
                       >
                         Split right
@@ -542,8 +630,10 @@ function Main() {
                         icon={<SplitHorizontalRegular />}
                         secondaryContent="Alt+Shift+-"
                         onClick={() => {
+                          const p = panes[t.focused];
+                          if (!p) return;
                           ws.selectTab(t.id);
-                          ws.split(t.id, t.focused, "column", panes[t.focused].launch);
+                          ws.split(t.id, t.focused, "column", p.launch);
                         }}
                       >
                         Split down
@@ -812,6 +902,52 @@ function Main() {
           </div>
         </div>
       </div>
+
+      <Dialog open={pendingUpload !== null} onOpenChange={(_, d) => !d.open && setPendingUpload(null)}>
+        <DialogSurface style={{ maxWidth: 480 }}>
+          <DialogBody>
+            <DialogTitle>
+              Upload {pendingUpload?.paths.length} item{pendingUpload?.paths.length === 1 ? "" : "s"}?
+            </DialogTitle>
+            <DialogContent>
+              <p style={{ marginTop: 0 }}>
+                Upload to <strong>{pendingUpload?.hostLabel}</strong> in folder{" "}
+                <code>{pendingUpload?.dir}</code>?
+              </p>
+            </DialogContent>
+            <DialogActions>
+              <Button appearance="secondary" onClick={() => setPendingUpload(null)}>
+                Cancel
+              </Button>
+              <Button
+                appearance="primary"
+                onClick={() => {
+                  if (pendingUpload) {
+                    void upload(pendingUpload.sessionId, pendingUpload.paths, pendingUpload.dir);
+                  }
+                  setPendingUpload(null);
+                }}
+              >
+                Upload
+              </Button>
+            </DialogActions>
+          </DialogBody>
+        </DialogSurface>
+      </Dialog>
+
+      <Dialog open={launchError !== null} onOpenChange={(_, d) => !d.open && setLaunchError(null)}>
+        <DialogSurface style={{ maxWidth: 460 }}>
+          <DialogBody>
+            <DialogTitle>Could not open session</DialogTitle>
+            <DialogContent>{launchError}</DialogContent>
+            <DialogActions>
+              <Button appearance="primary" onClick={() => setLaunchError(null)}>
+                OK
+              </Button>
+            </DialogActions>
+          </DialogBody>
+        </DialogSurface>
+      </Dialog>
     </>
   );
 }

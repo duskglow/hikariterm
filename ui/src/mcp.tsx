@@ -1,7 +1,7 @@
 // The UI half of the MCP server: approval dialogs, reading terminal text for
 // the backend, and showing which sessions an MCP client can see or type into.
 
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Badge,
   Button,
@@ -29,6 +29,7 @@ import {
 import { BotRegular, DismissRegular, EyeRegular, KeyboardRegular } from "@fluentui/react-icons";
 import { listen } from "@tauri-apps/api/event";
 import { api, type McpSnapshot } from "./api";
+import { formatVisibleControls } from "./paste";
 import { terminals } from "./terminals";
 
 // ------------------------------------------------------------------ state
@@ -42,8 +43,9 @@ interface McpContextValue {
   snapshot: McpSnapshot;
   reading: Map<number, Grant>;
   writing: Map<number, Grant>;
-  /** Sessions touched in the last few seconds, and how. */
-  recent: Map<number, "read" | "write">;
+  /** Sessions read/written in the last few seconds, tracked independently. */
+  recentRead: Set<number>;
+  recentWrite: Set<number>;
   revoke: (sessionId?: number) => void;
 }
 
@@ -54,7 +56,8 @@ const McpContext = createContext<McpContextValue>({
   snapshot: EMPTY,
   reading: new Map(),
   writing: new Map(),
-  recent: new Map(),
+  recentRead: new Set(),
+  recentWrite: new Set(),
   revoke: () => {},
 });
 
@@ -65,7 +68,8 @@ export function McpProvider({ children }: { children: ReactNode }) {
     snapshot: EMPTY,
     at: Date.now(),
   });
-  const [recent, setRecent] = useState<Map<number, "read" | "write">>(new Map());
+  const [recentRead, setRecentRead] = useState<Set<number>>(new Set());
+  const [recentWrite, setRecentWrite] = useState<Set<number>>(new Set());
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -73,22 +77,40 @@ export function McpProvider({ children }: { children: ReactNode }) {
       .mcpStatus()
       .then((s) => setSnap({ snapshot: s.snapshot, at: Date.now() }))
       .catch(() => {});
-    const timers = new Set<number>();
+    const readTimers = new Map<number, number>();
+    const writeTimers = new Map<number, number>();
     const unlistenState = listen<McpSnapshot>("mcp-state", (e) =>
       setSnap({ snapshot: e.payload, at: Date.now() }),
     );
     const unlistenActivity = listen<{ sessionId: number; kind: "read" | "write" }>("mcp-activity", (e) => {
       const { sessionId, kind } = e.payload;
-      setRecent((m) => new Map(m).set(sessionId, kind));
-      const t = window.setTimeout(() => {
-        timers.delete(t);
-        setRecent((m) => {
-          const n = new Map(m);
-          n.delete(sessionId);
-          return n;
-        });
-      }, ACTIVITY_MS);
-      timers.add(t);
+      if (kind === "write") {
+        const prev = writeTimers.get(sessionId);
+        if (prev !== undefined) window.clearTimeout(prev);
+        setRecentWrite((s) => new Set(s).add(sessionId));
+        const t = window.setTimeout(() => {
+          writeTimers.delete(sessionId);
+          setRecentWrite((s) => {
+            const n = new Set(s);
+            n.delete(sessionId);
+            return n;
+          });
+        }, ACTIVITY_MS);
+        writeTimers.set(sessionId, t);
+      } else {
+        const prev = readTimers.get(sessionId);
+        if (prev !== undefined) window.clearTimeout(prev);
+        setRecentRead((s) => new Set(s).add(sessionId));
+        const t = window.setTimeout(() => {
+          readTimers.delete(sessionId);
+          setRecentRead((s) => {
+            const n = new Set(s);
+            n.delete(sessionId);
+            return n;
+          });
+        }, ACTIVITY_MS);
+        readTimers.set(sessionId, t);
+      }
     });
     // Grants expire on their own; refresh the badges now and then.
     const tick = window.setInterval(() => setTick((n) => n + 1), 15000);
@@ -96,7 +118,8 @@ export function McpProvider({ children }: { children: ReactNode }) {
       void unlistenState.then((f) => f());
       void unlistenActivity.then((f) => f());
       window.clearInterval(tick);
-      timers.forEach((t) => window.clearTimeout(t));
+      readTimers.forEach((t) => window.clearTimeout(t));
+      writeTimers.forEach((t) => window.clearTimeout(t));
     };
   }, []);
 
@@ -112,10 +135,11 @@ export function McpProvider({ children }: { children: ReactNode }) {
       snapshot: snap.snapshot,
       reading: grants(snap.snapshot.reading),
       writing: grants(snap.snapshot.writing),
-      recent,
+      recentRead,
+      recentWrite,
       revoke: (sessionId) => void api.mcpRevoke(sessionId),
     };
-  }, [snap, recent, tick]);
+  }, [snap, recentRead, recentWrite, tick]);
 
   return <McpContext.Provider value={value}>{children}</McpContext.Provider>;
 }
@@ -148,10 +172,14 @@ function linesFor(sessionId: number, lines: number): string[] | null {
  */
 export function McpHost() {
   const [queue, setQueue] = useState<(Envelope<Approval> & { at: number })[]>([]);
+  const answeredIds = useRef(new Set<number>());
 
   useEffect(() => {
     const unlistenPrompt = listen<Envelope<Approval>>("mcp-prompt", (e) =>
       setQueue((q) => [...q, { ...e.payload, at: Date.now() }]),
+    );
+    const unlistenDismiss = listen<number>("mcp-prompt-dismiss", (e) =>
+      setQueue((q) => q.filter((p) => p.id !== e.payload)),
     );
     const unlistenRead = listen<Envelope<{ sessionId: number; lines: number }>>("mcp-read", (e) => {
       const { id, request } = e.payload;
@@ -164,6 +192,7 @@ export function McpHost() {
     );
     return () => {
       void unlistenPrompt.then((f) => f());
+      void unlistenDismiss.then((f) => f());
       void unlistenRead.then((f) => f());
       window.clearInterval(sweep);
     };
@@ -172,8 +201,11 @@ export function McpHost() {
   const current = queue[0];
   if (!current) return null;
   const answer = (decision: "once" | "forAWhile" | "deny") => {
+    if (answeredIds.current.has(current.id)) return;
+    answeredIds.current.add(current.id);
+    if (answeredIds.current.size > 200) answeredIds.current.clear();
     void api.answerPrompt(current.id, decision);
-    setQueue((q) => q.slice(1));
+    setQueue((q) => q.filter((p) => p.id !== current.id));
   };
   return <ApprovalDialog key={current.id} approval={current.request} onAnswer={answer} />;
 }
@@ -308,9 +340,13 @@ function ApprovalDialog({
           </MessageBar>
           <div>
             <Caption1 className={styles.hint}>
-              Into <strong>{approval.session}</strong>, {approval.client} will type:
+              Into <strong>{approval.session}</strong>, {approval.client} will type ({approval.text.length}{" "}
+              chars, {approval.text ? approval.text.split("\n").length : 0} line
+              {approval.text.split("\n").length === 1 ? "" : "s"}):
             </Caption1>
-            <div className={styles.text}>{approval.text || "(nothing)"}</div>
+            <div className={styles.text}>
+              {approval.text ? formatVisibleControls(approval.text) : "(nothing)"}
+            </div>
             <Caption1 className={styles.hint}>
               {approval.enter ? "…and then press Enter." : "Enter will not be pressed."}
             </Caption1>
@@ -366,23 +402,24 @@ function minutesLeft(g: Grant | undefined): string {
 /** Outline and badges on a pane an MCP client can read or type into. */
 export function McpPaneBadges({ sessionId }: { sessionId: number | undefined }) {
   const styles = useStyles();
-  const { reading, writing, recent, revoke } = useMcp();
+  const { reading, writing, recentRead, recentWrite, revoke } = useMcp();
   if (sessionId === undefined) return null;
   const read = reading.get(sessionId);
   const write = writing.get(sessionId);
-  const activity = recent.get(sessionId);
-  if (!read && !write && !activity) return null;
-  const typing = Boolean(write) || activity === "write";
+  const touchedRead = recentRead.has(sessionId);
+  const touchedWrite = recentWrite.has(sessionId);
+  if (!read && !write && !touchedRead && !touchedWrite) return null;
+  const typing = Boolean(write) || touchedWrite;
   return (
     <>
       <div className={typing ? styles.outlineWrite : styles.outlineRead} />
       <div className={styles.badges}>
-        {(read || activity === "read") && (
+        {(read || touchedRead) && (
           <Badge appearance="filled" color="brand" icon={<EyeRegular />}>
             {read ? `MCP can read${minutesLeft(read)}` : "MCP read this"}
           </Badge>
         )}
-        {(write || activity === "write") && (
+        {(write || touchedWrite) && (
           <Badge appearance="filled" color="danger" icon={<KeyboardRegular />}>
             {write ? `MCP can type${minutesLeft(write)}` : "MCP typed here"}
           </Badge>

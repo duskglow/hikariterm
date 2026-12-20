@@ -19,6 +19,7 @@ export type ShortcutAction =
   | "open-settings";
 
 export function matchShortcut(e: KeyboardEvent): ShortcutAction | null {
+  if (e.metaKey) return null;
   const { ctrlKey: ctrl, shiftKey: shift, altKey: alt, code } = e;
   if (ctrl && !alt && code === "Tab") return shift ? "prev-tab" : "next-tab";
   if (ctrl && shift && !alt) {

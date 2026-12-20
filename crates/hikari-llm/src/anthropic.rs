@@ -28,7 +28,8 @@ fn supports_fallbacks(model: &str) -> bool {
 fn api_key(cfg: &ProviderConfig) -> Result<&str, LlmError> {
     cfg.api_key
         .as_deref()
-        .filter(|k| !k.trim().is_empty())
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
         .ok_or_else(|| {
             LlmError::Config(
                 "no Anthropic API key is set; add one in Settings › AI assistant".into(),
@@ -62,8 +63,9 @@ pub(crate) async fn chat(
     on_event: &mut (dyn FnMut(StreamEvent) + Send),
 ) -> Result<(), LlmError> {
     let key = api_key(cfg)?;
+    let base = cfg.validated_base()?;
     let mut req = http_client()
-        .post(format!("{}/v1/messages", cfg.base()))
+        .post(format!("{base}/v1/messages"))
         .header("x-api-key", key)
         .header("anthropic-version", API_VERSION)
         .json(&request_body(cfg, system, messages));
@@ -76,6 +78,8 @@ pub(crate) async fn chat(
     }
 
     let mut thinking_sent = false;
+    let mut saw_event = false;
+    let mut saw_stop = false;
     let mut stop_reason: Option<String> = None;
     let mut stop_details: Option<Value> = None;
     let mut input_tokens = None;
@@ -89,6 +93,7 @@ pub(crate) async fn chat(
         let Ok(v) = serde_json::from_str::<Value>(data.trim()) else {
             return Ok(true);
         };
+        saw_event = true;
         match v["type"].as_str().unwrap_or_default() {
             "message_start" => {
                 if let Some(m) = v.pointer("/message/model").and_then(Value::as_str) {
@@ -163,7 +168,10 @@ pub(crate) async fn chat(
                 });
                 return Ok(false);
             }
-            "message_stop" => return Ok(false),
+            "message_stop" => {
+                saw_stop = true;
+                return Ok(false);
+            }
             _ => {}
         }
         Ok(true)
@@ -172,6 +180,11 @@ pub(crate) async fn chat(
 
     if let Some(e) = failure {
         return Err(e);
+    }
+    if !saw_event || (!saw_stop && stop_reason.is_none()) {
+        return Err(LlmError::Protocol(
+            "the response stream ended unexpectedly".into(),
+        ));
     }
     // Branch on stop_reason before treating the reply as an answer.
     if stop_reason.as_deref() == Some("refusal") {
@@ -190,16 +203,18 @@ pub(crate) async fn chat(
 }
 
 pub(crate) async fn list_models(cfg: &ProviderConfig) -> Result<Vec<String>, LlmError> {
+    let base = cfg.validated_base()?;
     let resp = http_client()
-        .get(format!("{}/v1/models?limit=100", cfg.base()))
+        .get(format!("{base}/v1/models?limit=100"))
         .header("x-api-key", api_key(cfg)?)
         .header("anthropic-version", API_VERSION)
+        .timeout(std::time::Duration::from_secs(30))
         .send()
         .await?;
     if !resp.status().is_success() {
         return Err(api_error(resp).await);
     }
-    let v: Value = resp.json().await?;
+    let v = crate::error::read_bounded_json(resp, 4 * 1024 * 1024).await?;
     Ok(v["data"]
         .as_array()
         .map(|a| {

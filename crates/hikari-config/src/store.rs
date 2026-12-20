@@ -1,5 +1,8 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::de::DeserializeOwned;
@@ -10,6 +13,7 @@ use crate::{Config, SessionTree};
 
 const CONFIG_FILE: &str = "config.toml";
 const SESSIONS_FILE: &str = "sessions.toml";
+static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -34,6 +38,7 @@ pub struct LoadReport {
 
 pub struct ConfigStore {
     dir: PathBuf,
+    save_lock: Mutex<()>,
 }
 
 impl ConfigStore {
@@ -46,7 +51,10 @@ impl ConfigStore {
     }
 
     pub fn at(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            dir: dir.into(),
+            save_lock: Mutex::new(()),
+        }
     }
 
     pub fn dir(&self) -> &Path {
@@ -101,19 +109,48 @@ impl ConfigStore {
         }
     }
 
-    /// Writes to a temporary file and renames it over the target, so a crash
+    /// Writes to a unique temporary file, syncs it, and renames it over the
+    /// target under a lock so concurrent saves cannot collide and a crash
     /// mid-write never leaves a truncated config.
     fn save<T: Serialize>(&self, name: &str, value: &T) -> Result<(), StoreError> {
+        let _guard = self.save_lock.lock().unwrap_or_else(|e| e.into_inner());
         let io = |path: &Path| {
             let path = path.to_path_buf();
             move |source| StoreError::Io { path, source }
         };
         fs::create_dir_all(&self.dir).map_err(io(&self.dir))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o700));
+        }
         let text = toml::to_string_pretty(value)?;
         let path = self.dir.join(name);
-        let tmp = self.dir.join(format!("{name}.tmp"));
-        fs::write(&tmp, text).map_err(io(&tmp))?;
-        fs::rename(&tmp, &path).map_err(io(&path))?;
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = self
+            .dir
+            .join(format!("{name}.{}-{seq}.tmp", std::process::id()));
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let write_result = (|| -> std::io::Result<()> {
+            let mut file = opts.open(&tmp)?;
+            file.write_all(text.as_bytes())?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        if let Err(e) = write_result {
+            let _ = fs::remove_file(&tmp);
+            return Err(io(&tmp)(e));
+        }
+        if let Err(e) = fs::rename(&tmp, &path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(io(&path)(e));
+        }
         Ok(())
     }
 }

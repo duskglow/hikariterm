@@ -121,16 +121,20 @@ export function KeysSection() {
         .join(" "),
       confirmLabel: "Delete",
       onConfirm: () => {
-        void api.deleteKey(key);
-        updateConfig((c) => ({ ...c, keys: c.keys.filter((k) => k.id !== key.id) }));
-        updateTree((t) => ({
-          ...t,
-          sessions: t.sessions.map((s) =>
-            s.connection.type === "ssh" && s.connection.key === key.id
-              ? { ...s, connection: { ...s.connection, key: undefined } }
-              : s,
-          ),
-        }));
+        void api
+          .deleteKey(key.id)
+          .then(() => {
+            updateConfig((c) => ({ ...c, keys: c.keys.filter((k) => k.id !== key.id) }));
+            updateTree((t) => ({
+              ...t,
+              sessions: t.sessions.map((s) =>
+                s.connection.type === "ssh" && s.connection.key === key.id
+                  ? { ...s, connection: { ...s.connection, key: undefined } }
+                  : s,
+              ),
+            }));
+          })
+          .catch((e) => setNotice({ intent: "error", text: `Could not delete key: ${e}` }));
       },
     });
   };
@@ -158,7 +162,7 @@ export function KeysSection() {
       <Text className={styles.lead}>
         Keys used to sign in to servers. Generated and copied keys are stored in HikariTerm's settings folder;
         linked keys stay where they are (for example in .ssh in your home folder). Passphrases are kept in
-        Windows Credential Manager only if you ask.
+        your system credential store only if you ask.
       </Text>
       <div className={styles.toolbar}>
         <Button icon={<AddRegular />} onClick={() => setGenerating(true)}>
@@ -572,7 +576,7 @@ export function KnownHostsSection() {
                       appearance="subtle"
                       icon={<DeleteRegular />}
                       aria-label={`Remove ${h.host}`}
-                      onClick={() => void api.removeKnownHost(h.host, h.port).then(load)}
+                      onClick={() => void api.removeKnownHost(h.host, h.port, h.algorithm).then(load)}
                     />
                   </td>
                 </tr>

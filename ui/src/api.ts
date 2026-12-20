@@ -147,7 +147,7 @@ export const api = {
     passphrase?: string;
     rememberPassphrase: boolean;
   }) => invoke<SshKey>("import_key", { request }),
-  deleteKey: (key: SshKey) => invoke<void>("delete_key", { key }),
+  deleteKey: (id: string) => invoke<void>("delete_key", { id }),
   keyPassphraseSaved: (id: string) => invoke<boolean>("key_passphrase_saved", { id }),
   forgetKeyPassphrase: (id: string) => invoke<void>("forget_key_passphrase", { id }),
   installPublicKey: (target: TargetSpec, keyId: string) =>
@@ -155,7 +155,8 @@ export const api = {
 
   // Known hosts.
   listKnownHosts: () => invoke<KnownHost[]>("list_known_hosts"),
-  removeKnownHost: (host: string, port: number) => invoke<number>("remove_known_host", { host, port }),
+  removeKnownHost: (host: string, port: number, algorithm?: string) =>
+    invoke<number>("remove_known_host", { host, port, algorithm: algorithm ?? null }),
 
   // Saved passwords (OS credential store).
   passwordSaved: (sessionId: string) => invoke<boolean>("password_saved", { sessionId }),

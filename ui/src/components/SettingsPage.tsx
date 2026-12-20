@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Badge,
   Button,
@@ -238,14 +238,18 @@ function TerminalSection() {
 
 // ----------------------------------------------------------------- profiles
 
-/** Splits a command line into arguments, honoring double quotes. */
+/** Splits a command line into arguments, honoring double quotes and `\"` escapes. */
 export function splitArgs(s: string): string[] {
   const out: string[] = [];
   let cur = "";
   let quoted = false;
   let has = false;
-  for (const ch of s) {
-    if (ch === '"') {
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "\\" && quoted && i + 1 < s.length && (s[i + 1] === '"' || s[i + 1] === "\\")) {
+      cur += s[++i];
+      has = true;
+    } else if (ch === '"') {
       quoted = !quoted;
       has = true;
     } else if (/\s/.test(ch) && !quoted) {
@@ -262,7 +266,9 @@ export function splitArgs(s: string): string[] {
 }
 
 export function joinArgs(args: string[]): string {
-  return args.map((a) => (a === "" || /[\s"]/.test(a) ? `"${a.replace(/"/g, "")}"` : a)).join(" ");
+  return args
+    .map((a) => (a === "" || /[\s"]/.test(a) ? `"${a.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"` : a))
+    .join(" ");
 }
 
 function ProfilesSection() {
@@ -386,7 +392,8 @@ function ProfilesSection() {
                             .map((l) => ({
                               name: l.slice(0, l.indexOf("=")).trim(),
                               value: l.slice(l.indexOf("=") + 1),
-                            })),
+                            }))
+                            .filter((e) => e.name.length > 0 && !e.name.includes("=")),
                         })
                       }
                     />
@@ -403,6 +410,7 @@ function ProfilesSection() {
 
 function EnvEditor({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
   const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
   return (
     <Textarea
       value={text}
@@ -445,7 +453,14 @@ function SchemesSection() {
     }
   };
 
-  const onFile = async (file: File) => importText(await file.text(), file.name.replace(/\.[^.]+$/, ""));
+  const onFile = async (file: File) => {
+    if (file.size > 1024 * 1024) {
+      setNotice(null);
+      setError("Color scheme file is too large (max 1 MB).");
+      return;
+    }
+    importText(await file.text(), file.name.replace(/\.[^.]+$/, ""));
+  };
 
   const applyScheme = (name: string) =>
     updateConfig((c) => ({ ...c, terminal: { ...c.terminal, color_scheme: name } }));

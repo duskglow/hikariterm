@@ -59,6 +59,7 @@ pub struct PendingSession {
 pub struct SessionManager {
     next_id: AtomicU64,
     sessions: RwLock<HashMap<SessionId, Arc<Session>>>,
+    closed: AtomicBool,
 }
 
 impl SessionManager {
@@ -127,7 +128,13 @@ impl SessionManager {
             scrollback: pending.scrollback,
             alive: pending.alive,
         });
-        self.sessions.write().insert(pending.id, session.clone());
+        let mut map = self.sessions.write();
+        if self.closed.load(Ordering::Acquire) {
+            drop(map);
+            let _ = session.transport.close();
+            return session;
+        }
+        map.insert(pending.id, session.clone());
         session
     }
 
@@ -155,7 +162,11 @@ impl SessionManager {
     }
 
     pub fn close_all(&self) {
-        let all: Vec<_> = self.sessions.write().drain().map(|(_, s)| s).collect();
+        let all: Vec<_> = {
+            let mut map = self.sessions.write();
+            self.closed.store(true, Ordering::Release);
+            map.drain().map(|(_, s)| s).collect()
+        };
         for s in all {
             let _ = s.transport.close();
         }

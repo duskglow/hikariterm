@@ -80,10 +80,14 @@ impl SshTransport {
                     },
                 }
             }
-            let _ = conn
-                .handle
-                .disconnect(russh::Disconnect::ByApplication, "", "en")
-                .await;
+            // Only disconnect the underlying SSH connection if no other holder
+            // (such as an active SFTP subsystem) still owns a reference to it.
+            if Arc::strong_count(&conn) == 1 {
+                let _ = conn
+                    .handle
+                    .disconnect(russh::Disconnect::ByApplication, "", "en")
+                    .await;
+            }
             sink(TransportEvent::Exit(code));
         });
         Ok(Self { tx })

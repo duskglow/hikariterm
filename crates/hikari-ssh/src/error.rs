@@ -8,12 +8,18 @@ pub enum SshError {
     Timeout(String),
     #[error("the host key for {0} was not accepted")]
     HostKeyRejected(String),
+    #[error("the host key for {0} is marked as revoked in known_hosts")]
+    HostKeyRevoked(String),
     #[error("authentication failed for {0}")]
     AuthFailed(String),
     #[error("cancelled")]
     Cancelled,
     #[error("key error: {0}")]
     Key(String),
+    /// An SFTP application-level error (e.g. not found, permission denied)
+    /// that does not mean the SFTP channel itself broke.
+    #[error("{0}")]
+    SftpStatus(String),
     #[error("{0}")]
     Protocol(String),
     #[error(transparent)]

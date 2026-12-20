@@ -19,8 +19,8 @@ export function isSsh(s: SavedSession): s is SavedSession & { connection: SshCon
 }
 
 /**
- * Builds the target for a saved SSH session, following jump hosts. A jump
- * chain that loops back on itself is cut at the repeat.
+ * Builds the target for a saved SSH session, following jump hosts. Throws if
+ * the jump chain loops back on itself instead of silently bypassing a bastion.
  */
 export function targetFor(
   session: SavedSession & { connection: SshConnection },
@@ -30,7 +30,12 @@ export function targetFor(
   const build = (s: SavedSession & { connection: SshConnection }): TargetSpec => {
     seen.add(s.id);
     const c = s.connection;
-    const jump = c.jump && !seen.has(c.jump) ? tree.sessions.find((x) => x.id === c.jump) : undefined;
+    if (c.jump && seen.has(c.jump)) {
+      throw new Error(
+        `Jump host cycle detected involving “${s.name}”. Fix the jump host setting before connecting.`,
+      );
+    }
+    const jump = c.jump ? tree.sessions.find((x) => x.id === c.jump) : undefined;
     return {
       label: s.name,
       host: c.host,

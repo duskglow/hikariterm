@@ -27,18 +27,32 @@ pub(crate) fn request_body(cfg: &ProviderConfig, system: &str, messages: &[ChatM
     body
 }
 
+fn authorize(req: reqwest::RequestBuilder, cfg: &ProviderConfig) -> reqwest::RequestBuilder {
+    match cfg
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
+        Some(k) => req.bearer_auth(k),
+        None => req,
+    }
+}
+
 pub(crate) async fn chat(
     cfg: &ProviderConfig,
     system: &str,
     messages: &[ChatMessage],
     on_event: &mut (dyn FnMut(StreamEvent) + Send),
 ) -> Result<(), LlmError> {
-    let resp = http_client()
-        .post(format!("{}/api/chat", cfg.base()))
-        .json(&request_body(cfg, system, messages))
+    let base = cfg.validated_base()?;
+    let req = http_client()
+        .post(format!("{base}/api/chat"))
+        .json(&request_body(cfg, system, messages));
+    let resp = authorize(req, cfg)
         .send()
         .await
-        .map_err(|e| LlmError::Network(format!("{e}. Is Ollama running?")))?;
+        .map_err(|e| LlmError::Network(format!("{}. Is Ollama running?", e.without_url())))?;
     if !resp.status().is_success() {
         return Err(api_error(resp).await);
     }
@@ -85,24 +99,28 @@ pub(crate) async fn chat(
         Ok(true)
     })
     .await?;
-    on_event(done.unwrap_or(StreamEvent::Done {
-        stop_reason: None,
-        input_tokens: None,
-        output_tokens: None,
-    }));
+    let Some(done) = done else {
+        return Err(LlmError::Protocol(
+            "the Ollama response stream ended unexpectedly".into(),
+        ));
+    };
+    on_event(done);
     Ok(())
 }
 
 pub(crate) async fn list_models(cfg: &ProviderConfig) -> Result<Vec<String>, LlmError> {
-    let resp = http_client()
-        .get(format!("{}/api/tags", cfg.base()))
+    let base = cfg.validated_base()?;
+    let req = http_client()
+        .get(format!("{base}/api/tags"))
+        .timeout(std::time::Duration::from_secs(30));
+    let resp = authorize(req, cfg)
         .send()
         .await
-        .map_err(|e| LlmError::Network(format!("{e}. Is Ollama running?")))?;
+        .map_err(|e| LlmError::Network(format!("{}. Is Ollama running?", e.without_url())))?;
     if !resp.status().is_success() {
         return Err(api_error(resp).await);
     }
-    let v: Value = resp.json().await?;
+    let v = crate::error::read_bounded_json(resp, 4 * 1024 * 1024).await?;
     Ok(v["models"]
         .as_array()
         .map(|a| {

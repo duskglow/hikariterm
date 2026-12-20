@@ -75,20 +75,34 @@ export function AiSettingsSection() {
   const styles = useStyles();
   const { config, updateConfig } = useSettings();
   const ai = config.ai;
-  const setAi = (patch: Partial<AiSettingsT>) => updateConfig((c) => ({ ...c, ai: { ...c.ai, ...patch } }));
+  const setAi = (patch: Partial<AiSettingsT> | ((prev: AiSettingsT) => AiSettingsT)) =>
+    updateConfig((c) => ({
+      ...c,
+      ai: typeof patch === "function" ? patch(c.ai) : { ...c.ai, ...patch },
+    }));
   const updateProvider = (id: string, patch: Partial<AiProvider>) =>
-    setAi({ providers: ai.providers.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
+    setAi((prev) => ({
+      ...prev,
+      providers: prev.providers.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+    }));
 
   const add = (kind: AiProviderKind) => {
     const p: AiProvider = { id: new_id(), ...TEMPLATES[kind] };
-    setAi({ providers: [...ai.providers, p], default_provider: ai.default_provider || p.id });
+    setAi((prev) => ({
+      ...prev,
+      providers: [...prev.providers, p],
+      default_provider: prev.default_provider || p.id,
+    }));
   };
   const remove = (id: string) => {
     void api.aiForgetKey(id);
-    const providers = ai.providers.filter((p) => p.id !== id);
-    setAi({
-      providers,
-      default_provider: ai.default_provider === id ? (providers[0]?.id ?? "") : ai.default_provider,
+    setAi((prev) => {
+      const providers = prev.providers.filter((p) => p.id !== id);
+      return {
+        ...prev,
+        providers,
+        default_provider: prev.default_provider === id ? (providers[0]?.id ?? "") : prev.default_provider,
+      };
     });
   };
 
@@ -98,7 +112,7 @@ export function AiSettingsSection() {
       <Text className={styles.lead}>
         Ask about terminal output: select text and press Ctrl+Shift+A. Use Claude, any OpenAI-compatible
         server (OpenAI, LM Studio, llama.cpp, OpenRouter…) or local models through Ollama. API keys are stored
-        in Windows Credential Manager. Suggested commands are only inserted into the terminal, never run.
+        in your system credential store. Suggested commands are only inserted into the terminal, never run.
       </Text>
 
       <div style={{ marginBottom: 12 }}>
@@ -181,13 +195,19 @@ export function AiSettingsSection() {
             <TextInput
               value={p.name}
               onCommit={(name) =>
-                setAi({ presets: ai.presets.map((x) => (x.id === p.id ? { ...x, name } : x)) })
+                setAi((prev) => ({
+                  ...prev,
+                  presets: prev.presets.map((x) => (x.id === p.id ? { ...x, name } : x)),
+                }))
               }
             />
             <TextInput
               value={p.prompt}
               onCommit={(prompt) =>
-                setAi({ presets: ai.presets.map((x) => (x.id === p.id ? { ...x, prompt } : x)) })
+                setAi((prev) => ({
+                  ...prev,
+                  presets: prev.presets.map((x) => (x.id === p.id ? { ...x, prompt } : x)),
+                }))
               }
             />
             <Button
@@ -195,7 +215,9 @@ export function AiSettingsSection() {
               appearance="subtle"
               icon={<DeleteRegular />}
               aria-label={`Delete ${p.name}`}
-              onClick={() => setAi({ presets: ai.presets.filter((x) => x.id !== p.id) })}
+              onClick={() =>
+                setAi((prev) => ({ ...prev, presets: prev.presets.filter((x) => x.id !== p.id) }))
+              }
             />
           </div>
         ))}
@@ -204,12 +226,13 @@ export function AiSettingsSection() {
             size="small"
             icon={<AddRegular />}
             onClick={() =>
-              setAi({
+              setAi((prev) => ({
+                ...prev,
                 presets: [
-                  ...ai.presets,
+                  ...prev.presets,
                   { id: new_id(), name: "New question", prompt: "Is this safe to run?" },
                 ],
-              })
+              }))
             }
           >
             Add question
@@ -269,7 +292,7 @@ function ProviderCard({
       await api.aiSaveKey(p.id, keyText);
       setKeyText("");
       setKeySaved(true);
-      setMessage({ intent: "success", text: "API key saved in Windows Credential Manager." });
+      setMessage({ intent: "success", text: "API key saved in your system credential store." });
     } catch (e) {
       setMessage({ intent: "error", text: String(e) });
     }
@@ -350,7 +373,7 @@ function ProviderCard({
         )}
         <Field
           label={needsKey ? "API key" : "API key (if the server needs one)"}
-          hint={keySaved ? "A key is saved in Windows Credential Manager." : undefined}
+          hint={keySaved ? "A key is saved in your system credential store." : undefined}
         >
           <div className={styles.row}>
             <Input

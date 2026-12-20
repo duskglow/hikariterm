@@ -10,17 +10,21 @@ const ssh = (id: string, jump?: string): SavedSession & { connection: SshConnect
 });
 
 describe("ssh targets", () => {
-  it("follows jump hosts and stops at loops", () => {
+  it("follows valid jump chains and rejects loops", () => {
     const a = ssh("a", "b");
     const b = ssh("b", "c");
-    const c = ssh("c", "a"); // loops back to a
-    const tree: SessionTree = { folders: [], sessions: [a, b, c] };
-    const t = targetFor(a, tree);
+    const c = ssh("c");
+    const validTree: SessionTree = { folders: [], sessions: [a, b, c] };
+    const t = targetFor(a, validTree);
     expect(t.host).toBe("a.example");
     expect(t.secretId).toBe("a");
     expect(t.jump?.host).toBe("b.example");
     expect(t.jump?.jump?.host).toBe("c.example");
     expect(t.jump?.jump?.jump).toBeUndefined();
+
+    const loopC = ssh("c", "a"); // loops back to a
+    const cyclicTree: SessionTree = { folders: [], sessions: [a, b, loopC] };
+    expect(() => targetFor(a, cyclicTree)).toThrow(/cycle/i);
   });
 
   it("parses quick connect text", () => {

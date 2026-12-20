@@ -20,7 +20,22 @@ impl PtyTransport {
             .map_err(CoreError::other)?;
 
         let mut cmd = CommandBuilder::new(&profile.command);
-        cmd.args(&profile.args);
+        // For WSL profiles, replace the default `--cd ~` when an explicit cwd is set.
+        if profile.icon.as_deref() == Some("wsl") && profile.cwd.is_some() {
+            let mut i = 0;
+            while i < profile.args.len() {
+                if profile.args[i] == "--cd"
+                    && profile.args.get(i + 1).map(String::as_str) == Some("~")
+                {
+                    i += 2;
+                    continue;
+                }
+                cmd.arg(&profile.args[i]);
+                i += 1;
+            }
+        } else {
+            cmd.args(&profile.args);
+        }
         match &profile.cwd {
             Some(dir) => cmd.cwd(dir),
             None => {
@@ -33,38 +48,73 @@ impl PtyTransport {
         cmd.env("COLORTERM", "truecolor");
         cmd.env("TERM_PROGRAM", "HikariTerm");
         for (k, v) in &profile.env {
-            cmd.env(k, v);
+            if !k.is_empty() && !k.contains('\0') && !k.contains('=') {
+                cmd.env(k, v);
+            }
         }
 
         let mut child = pair.slave.spawn_command(cmd).map_err(CoreError::other)?;
         // The slave handle must be dropped, or reads never see EOF on Unix.
         drop(pair.slave);
 
-        let killer = child.clone_killer();
-        let mut reader = pair.master.try_clone_reader().map_err(CoreError::other)?;
-        let writer = pair.master.take_writer().map_err(CoreError::other)?;
+        let mut killer = child.clone_killer();
+        let mut reader = match pair.master.try_clone_reader() {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = child.kill();
+                return Err(CoreError::other(e));
+            }
+        };
+        let writer = match pair.master.take_writer() {
+            Ok(w) => w,
+            Err(e) => {
+                let _ = child.kill();
+                return Err(CoreError::other(e));
+            }
+        };
 
         let out = sink.clone();
-        thread::Builder::new()
-            .name("pty-reader".into())
-            .spawn(move || {
-                let mut buf = vec![0u8; 64 * 1024];
-                loop {
-                    match reader.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => out(TransportEvent::Data(buf[..n].to_vec())),
+        let reader_handle =
+            match thread::Builder::new()
+                .name("pty-reader".into())
+                .spawn(move || {
+                    let mut buf = vec![0u8; 64 * 1024];
+                    loop {
+                        match reader.read(&mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => out(TransportEvent::Data(buf[..n].to_vec())),
+                        }
                     }
+                }) {
+                Ok(h) => h,
+                Err(e) => {
+                    let _ = child.kill();
+                    return Err(e.into());
                 }
-            })?;
+            };
 
         // On Windows, ConPTY does not close the reader when the child exits,
-        // so the exit is reported from a separate wait thread.
-        thread::Builder::new()
+        // so the exit is reported from a separate wait thread. On Unix we join
+        // the reader thread first so trailing output is delivered before Exit.
+        if let Err(e) = thread::Builder::new()
             .name("pty-wait".into())
             .spawn(move || {
                 let code = child.wait().ok().map(|s| s.exit_code() as i32);
+                #[cfg(unix)]
+                {
+                    let _ = reader_handle.join();
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = reader_handle;
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
                 sink(TransportEvent::Exit(code));
-            })?;
+            })
+        {
+            let _ = killer.kill();
+            return Err(e.into());
+        }
 
         Ok(Self {
             master: Mutex::new(Some(pair.master)),
@@ -95,9 +145,10 @@ impl Transport for PtyTransport {
 
     fn close(&self) -> Result<()> {
         let _ = self.killer.lock().kill();
-        // Dropping these closes the pseudo console and ends the reader thread.
-        self.writer.lock().take();
+        // Drop master BEFORE writer so any thread blocked in write_all unblocks
+        // instead of deadlocking close().
         self.master.lock().take();
+        self.writer.lock().take();
         Ok(())
     }
 

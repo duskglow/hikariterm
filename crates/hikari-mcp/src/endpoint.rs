@@ -9,23 +9,71 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{Backend, McpServer};
 
+#[cfg(windows)]
+fn current_user_sid() -> Option<String> {
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return None;
+        }
+        let mut needed: u32 = 0;
+        let _ = GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
+        let mut buf = vec![0u8; needed as usize];
+        let ok = GetTokenInformation(
+            token,
+            TokenUser,
+            buf.as_mut_ptr() as *mut c_void,
+            needed,
+            &mut needed,
+        );
+        CloseHandle(token);
+        if ok == 0 {
+            return None;
+        }
+        let sid = (*(buf.as_ptr() as *const TOKEN_USER)).User.Sid;
+        let mut sid_w: *mut u16 = std::ptr::null_mut();
+        if ConvertSidToStringSidW(sid, &mut sid_w) == 0 {
+            return None;
+        }
+        let mut len = 0;
+        while *sid_w.add(len) != 0 {
+            len += 1;
+        }
+        let s = String::from_utf16_lossy(std::slice::from_raw_parts(sid_w, len));
+        LocalFree(sid_w as *mut c_void);
+        Some(s)
+    }
+}
+
 /// Where the local endpoint listens. Must match the bridge's copy.
 pub fn endpoint_name() -> String {
     #[cfg(windows)]
     {
+        if let Some(sid) = current_user_sid() {
+            return format!(r"\\.\pipe\hikariterm-mcp-{sid}");
+        }
         let user: String = std::env::var("USERNAME")
             .unwrap_or_else(|_| "user".into())
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
             .collect();
-        format!(r"\\.\pipe\hikariterm-mcp-{user}")
+        let suffix = if user.is_empty() { "user" } else { &user };
+        format!(r"\\.\pipe\hikariterm-mcp-{suffix}")
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     {
-        let dir = std::env::var("XDG_RUNTIME_DIR")
-            .unwrap_or_else(|_| std::env::temp_dir().display().to_string());
-        let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
-        format!("{dir}/hikariterm-mcp-{user}.sock")
+        let uid = unsafe { libc::geteuid() };
+        let base = std::env::var("XDG_RUNTIME_DIR")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| std::env::temp_dir().display().to_string());
+        format!("{base}/hikariterm-{uid}/mcp.sock")
     }
 }
 
@@ -55,21 +103,93 @@ pub async fn serve_local<B: Backend>(
     {
         windows_pipe::serve(backend, cancel).await
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        unix_socket::serve(backend, cancel).await
+    }
+}
+
+#[cfg(unix)]
+mod unix_socket {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use tokio_util::sync::CancellationToken;
+
+    use super::{endpoint_name, serve_connection};
+    use crate::Backend;
+
+    fn ensure_private_dir(dir: &Path, uid: u32) -> std::io::Result<()> {
+        if let Err(e) = std::fs::create_dir(dir) {
+            if e.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(e);
+            }
+        }
+        let meta = std::fs::symlink_metadata(dir)?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "MCP socket directory is not a regular directory",
+            ));
+        }
+        if meta.uid() != uid {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "MCP socket directory is owned by another user",
+            ));
+        }
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        Ok(())
+    }
+
+    pub async fn serve<B: Backend>(
+        backend: Arc<B>,
+        cancel: CancellationToken,
+    ) -> std::io::Result<()> {
+        let uid = unsafe { libc::geteuid() };
         let path = endpoint_name();
-        let _ = std::fs::remove_file(&path);
-        let listener = tokio::net::UnixListener::bind(&path)?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        let sock_path = Path::new(&path);
+        let dir = sock_path.parent().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid socket path")
+        })?;
+        ensure_private_dir(dir, uid)?;
+
+        // Refuse to unlink a socket that another live instance is actively serving.
+        if sock_path.exists() {
+            if std::os::unix::net::UnixStream::connect(sock_path).is_ok() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AddrInUse,
+                    "another HikariTerm instance is already serving the MCP socket",
+                ));
+            }
+            let _ = std::fs::remove_file(sock_path);
+        }
+
+        let listener = tokio::net::UnixListener::bind(sock_path)?;
+        std::fs::set_permissions(sock_path, std::fs::Permissions::from_mode(0o600))?;
+        let bound_id = std::fs::symlink_metadata(sock_path)
+            .ok()
+            .map(|m| (m.dev(), m.ino()));
+
         loop {
             tokio::select! {
                 accepted = listener.accept() => {
                     let (stream, _) = accepted?;
+                    if let Ok(cred) = stream.peer_cred() {
+                        if cred.uid() != uid {
+                            continue;
+                        }
+                    }
                     tokio::spawn(serve_connection(backend.clone(), stream, cancel.child_token()));
                 }
                 _ = cancel.cancelled() => {
-                    let _ = std::fs::remove_file(&path);
+                    // Only unlink if the path still points to our own socket inode.
+                    if let (Some(ours), Ok(cur)) = (bound_id, std::fs::symlink_metadata(sock_path)) {
+                        if (cur.dev(), cur.ino()) == ours {
+                            let _ = std::fs::remove_file(sock_path);
+                        }
+                    }
                     return Ok(());
                 }
             }
@@ -90,12 +210,8 @@ mod windows_pipe {
     };
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 
-    use super::{endpoint_name, serve_connection};
+    use super::{current_user_sid, endpoint_name, serve_connection};
     use crate::Backend;
-
-    /// Full access for the pipe's owner (the current user) and SYSTEM only;
-    /// the default ACL would also give Everyone read access.
-    const SDDL: &str = "D:P(A;;GA;;;OW)(A;;GA;;;SY)";
 
     struct Security {
         descriptor: *mut c_void,
@@ -104,7 +220,14 @@ mod windows_pipe {
 
     impl Security {
         fn new() -> std::io::Result<Self> {
-            let wide: Vec<u16> = SDDL.encode_utf16().chain(std::iter::once(0)).collect();
+            // Explicit current-user SID + SYSTEM + Medium Mandatory Integrity
+            // Label so neither other users nor Low-IL / AppContainer sandboxes
+            // can open the pipe, and elevated admins don't widen to BUILTIN\Administrators.
+            let sddl = match current_user_sid() {
+                Some(sid) => format!("D:P(A;;GA;;;{sid})(A;;GA;;;SY)S:(ML;;NRNWNX;;;ME)"),
+                None => "D:P(A;;GA;;;OW)(A;;GA;;;SY)S:(ML;;NRNWNX;;;ME)".to_string(),
+            };
+            let wide: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
             let mut descriptor: *mut c_void = std::ptr::null_mut();
             // SAFETY: valid NUL-terminated string and out-pointer; freed in Drop.
             let ok = unsafe {
@@ -165,17 +288,25 @@ mod windows_pipe {
         loop {
             tokio::select! {
                 connected = server.connect() => {
-                    connected?;
-                    match retry(|| security.create(&name, false)).await {
-                        Ok(next) => {
-                            let stream = std::mem::replace(&mut server, next);
-                            tokio::spawn(serve_connection(backend.clone(), stream, cancel.child_token()));
+                    match connected {
+                        Ok(()) => {
+                            match retry(|| security.create(&name, false)).await {
+                                Ok(next) => {
+                                    let stream = std::mem::replace(&mut server, next);
+                                    tokio::spawn(serve_connection(backend.clone(), stream, cancel.child_token()));
+                                }
+                                Err(e) => {
+                                    // Still serve the client that just connected; only
+                                    // new connections are lost.
+                                    tokio::spawn(serve_connection(backend.clone(), server, cancel.child_token()));
+                                    return Err(e);
+                                }
+                            }
                         }
-                        Err(e) => {
-                            // Still serve the client that just connected; only
-                            // new connections are lost.
-                            tokio::spawn(serve_connection(backend.clone(), server, cancel.child_token()));
-                            return Err(e);
+                        Err(_) => {
+                            // A client disconnected during handshake; recreate a
+                            // non-first instance and keep listening instead of killing the server.
+                            server = retry(|| security.create(&name, false)).await?;
                         }
                     }
                 }

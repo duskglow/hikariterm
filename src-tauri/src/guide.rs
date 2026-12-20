@@ -233,8 +233,10 @@ fn select(sections: &[Section], query: &[String], budget: usize) -> Vec<usize> {
     for (i, _) in scored {
         let len = sections[i].text.len() + 2;
         if used + len > budget {
-            // Always give the best match, even when it alone is too long.
+            // Always give the best match, even when it alone is too long, and
+            // count its length so subsequent sections don't double the budget.
             if picked.is_empty() {
+                used += len;
                 picked.push(i);
             }
             continue;
@@ -334,6 +336,7 @@ fn stem(word: &str) -> String {
             // "splitt" -> "split", "copied"/"copies" stay close enough.
             let b = w.as_bytes();
             if b.len() >= 2
+                && b[b.len() - 1].is_ascii_alphabetic()
                 && b[b.len() - 1] == b[b.len() - 2]
                 && !b"aeioulsz".contains(&b[b.len() - 1])
             {

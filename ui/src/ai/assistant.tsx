@@ -70,7 +70,10 @@ export function useAssistant(): AssistantContextValue {
 
 const fence = (text: string) => {
   // Use a fence longer than any backtick run inside the text.
-  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
+  let longest = 2;
+  for (const m of text.matchAll(/`+/g)) {
+    if (m[0].length > longest) longest = m[0].length;
+  }
   return "`".repeat(longest + 1);
 };
 
@@ -103,9 +106,21 @@ export function composeUserMessage(question: string, a?: Attachment): string {
 
 function toApiMessages(turns: Turn[]): AiChatMessage[] {
   const out: AiChatMessage[] = [];
-  for (const t of turns) {
-    if (t.role === "user") out.push({ role: "user", content: composeUserMessage(t.text, t.attachment) });
-    else if (t.text.trim()) out.push({ role: "assistant", content: t.text });
+  for (let i = 0; i < turns.length; i++) {
+    const t = turns[i];
+    if (t.role === "user") {
+      // Drop an earlier user turn whose paired assistant turn produced no text
+      // (e.g., error/cancel/empty refusal) so providers never receive consecutive
+      // user messages. Always keep the final pending user turn.
+      const next = turns[i + 1];
+      if (next && next.role === "assistant" && !next.text.trim()) {
+        i++;
+        continue;
+      }
+      out.push({ role: "user", content: composeUserMessage(t.text, t.attachment) });
+    } else if (t.text.trim()) {
+      out.push({ role: "assistant", content: t.text });
+    }
   }
   return out;
 }
@@ -118,7 +133,8 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   helpRef.current = help;
   const [providerId, setProviderId] = useState<string | undefined>();
   const [open, setOpen] = useState(false);
-  const [requestId, setRequestId] = useState<number | null>(null);
+  const activeGenRef = useRef(0);
+  const activeReqRef = useRef<{ gen: number; id: number | null; stopped: boolean } | null>(null);
   const turnsRef = useRef(turns);
   turnsRef.current = turns;
 
@@ -131,6 +147,8 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     (question: string, providerFallback?: string) => {
       const q = question.trim();
       if (!q) return;
+      const gen = ++activeGenRef.current;
+      activeReqRef.current = { gen, id: null, stopped: false };
       const userTurn: Turn = {
         id: crypto.randomUUID(),
         role: "user",
@@ -151,7 +169,12 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       setTurns([...history, answer]);
       setAttachmentState(null);
 
+      const finish = () => {
+        if (activeReqRef.current?.gen === gen) activeReqRef.current = null;
+      };
+
       const onEvent = (e: AiEvent) => {
+        if (activeGenRef.current !== gen) return;
         switch (e.type) {
           case "started":
             update(answer.id, { provider: e.provider, model: e.model, local: e.local });
@@ -179,15 +202,15 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
             break;
           case "done":
             update(answer.id, (t) => (t.status === "refused" ? {} : { status: "done" }));
-            setRequestId(null);
+            finish();
             break;
           case "error":
             update(answer.id, { status: "error", error: e.message });
-            setRequestId(null);
+            finish();
             break;
           case "cancelled":
             update(answer.id, { status: "cancelled" });
-            setRequestId(null);
+            finish();
             break;
         }
       };
@@ -197,20 +220,40 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
           { providerId: providerId ?? providerFallback, messages: toApiMessages(history), help },
           onEvent,
         )
-        .then(setRequestId, (err) => update(answer.id, { status: "error", error: String(err) }));
+        .then(
+          (id) => {
+            const cur = activeReqRef.current;
+            if (!cur || cur.gen !== gen || cur.stopped) {
+              void api.aiCancel(id);
+            } else {
+              cur.id = id;
+            }
+          },
+          (err) => {
+            if (activeGenRef.current === gen) {
+              update(answer.id, { status: "error", error: String(err) });
+              finish();
+            }
+          },
+        );
     },
     [attachment, providerId, help],
   );
 
   const stop = useCallback(() => {
-    if (requestId !== null) void api.aiCancel(requestId);
-  }, [requestId]);
+    const cur = activeReqRef.current;
+    if (!cur) return;
+    cur.stopped = true;
+    if (cur.id !== null) void api.aiCancel(cur.id);
+  }, []);
 
   const reset = useCallback(() => {
-    if (requestId !== null) void api.aiCancel(requestId);
+    activeGenRef.current++;
+    const cur = activeReqRef.current;
+    activeReqRef.current = null;
+    if (cur?.id !== null && cur?.id !== undefined) void api.aiCancel(cur.id);
     setTurns([]);
-    setRequestId(null);
-  }, [requestId]);
+  }, []);
 
   // Help and terminal questions use different instructions, so switching
   // starts a new conversation.

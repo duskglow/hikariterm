@@ -74,17 +74,45 @@ impl PromptBroker {
             id: u64,
             request: T,
         }
+        struct Cleanup<'a> {
+            broker: &'a PromptBroker,
+            app: &'a AppHandle,
+            dismiss_event: String,
+            id: u64,
+            answered: bool,
+        }
+        impl Drop for Cleanup<'_> {
+            fn drop(&mut self) {
+                self.broker.waiting.lock().remove(&self.id);
+                if !self.answered {
+                    let _ = self.app.emit(&self.dismiss_event, self.id);
+                }
+            }
+        }
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = oneshot::channel();
         self.waiting.lock().insert(id, tx);
+        let mut guard = Cleanup {
+            broker: self,
+            app,
+            dismiss_event: format!("{event}-dismiss"),
+            id,
+            answered: false,
+        };
         if app.emit(event, Envelope { id, request }).is_err() {
-            self.waiting.lock().remove(&id);
+            guard.answered = true;
             return None;
         }
         let answer = tokio::time::timeout(timeout, rx).await;
-        self.waiting.lock().remove(&id);
         match answer {
-            Ok(Ok(v)) if !v.is_null() => Some(v),
+            Ok(Ok(v)) => {
+                guard.answered = true;
+                if !v.is_null() {
+                    Some(v)
+                } else {
+                    None
+                }
+            }
             _ => None,
         }
     }
@@ -178,9 +206,13 @@ fn resolve(state: &AppState, spec: &TargetSpec, depth: usize) -> CmdResult<SshTa
         }
         None => None,
     };
+    let host = known_hosts::normalize_host(&spec.host);
+    if host.is_empty() || host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("invalid SSH host name".into());
+    }
     Ok(SshTarget {
         label: spec.label.clone(),
-        host: spec.host.trim().to_string(),
+        host,
         port: spec.port,
         user: spec.user.trim().to_string(),
         key_path,
@@ -299,7 +331,8 @@ pub async fn generate_key(
     request: GenerateKeyRequest,
 ) -> CmdResult<SshKey> {
     let id = new_id();
-    let path = keys::managed_path(&state.data_dir.join("keys"), &id);
+    let keys_dir = state.data_dir.join("keys");
+    let path = keys::managed_path(&keys_dir, &id).map_err(err)?;
     let passphrase = request.passphrase.clone().filter(|p| !p.is_empty());
     let (kind, comment, p, write_path) = (
         request.key_type,
@@ -317,7 +350,10 @@ pub async fn generate_key(
     .map_err(err)?
     .map_err(err)?;
     if let (Some(p), true) = (&passphrase, request.remember_passphrase) {
-        secrets::set(&secrets::passphrase_id(&id), p)?;
+        if let Err(e) = secrets::set(&secrets::passphrase_id(&id), p) {
+            let _ = keys::delete_managed(&keys_dir, &id);
+            return Err(e);
+        }
     }
     Ok(key_entry(id, request.name, path, true, info))
 }
@@ -341,12 +377,13 @@ pub fn import_key(state: State<'_, AppState>, request: ImportKeyRequest) -> CmdR
     let src = PathBuf::from(request.path.trim());
     let passphrase = request.passphrase.as_deref().filter(|p| !p.is_empty());
     let id = new_id();
+    let keys_dir = state.data_dir.join("keys");
     let map = |e: LoadError| match e {
         LoadError::NeedsPassphrase => NEEDS_PASSPHRASE.to_string(),
         LoadError::Other(m) => m,
     };
     let (path, info) = if request.copy {
-        let dest = keys::managed_path(&state.data_dir.join("keys"), &id);
+        let dest = keys::managed_path(&keys_dir, &id).map_err(err)?;
         let info = keys::import_copy(&src, &dest, passphrase).map_err(map)?;
         (dest, info)
     } else {
@@ -355,18 +392,35 @@ pub fn import_key(state: State<'_, AppState>, request: ImportKeyRequest) -> CmdR
         (src, info)
     };
     if let (Some(p), true) = (passphrase, request.remember_passphrase) {
-        secrets::set(&secrets::passphrase_id(&id), p)?;
+        if let Err(e) = secrets::set(&secrets::passphrase_id(&id), p) {
+            if request.copy {
+                let _ = keys::delete_managed(&keys_dir, &id);
+            }
+            return Err(e);
+        }
     }
     Ok(key_entry(id, request.name, path, request.copy, info))
 }
 
-/// Deletes a key's file if HikariTerm owns it, and its saved passphrase.
+/// Deletes a key's file if HikariTerm owns it (verified against `state.config`
+/// and restricted strictly to `data_dir/keys/<id>`), and removes its saved
+/// passphrase.
 #[tauri::command]
-pub fn delete_key(key: SshKey) {
-    if key.managed {
-        keys::delete_managed(&PathBuf::from(&key.path));
+pub fn delete_key(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    keys::validate_key_id(&id).map_err(err)?;
+    let managed = state
+        .config
+        .lock()
+        .keys
+        .iter()
+        .find(|k| k.id == id)
+        .map(|k| k.managed)
+        .unwrap_or(false);
+    if managed {
+        keys::delete_managed(&state.data_dir.join("keys"), &id).map_err(err)?;
     }
-    secrets::delete(&secrets::passphrase_id(&key.id));
+    secrets::delete(&secrets::passphrase_id(&id));
+    Ok(())
 }
 
 #[tauri::command]
@@ -403,14 +457,27 @@ pub async fn install_public_key(
     let conn = hikari_ssh::connect(&target, &context(&state, prompter))
         .await
         .map_err(err)?;
+    let sanitized = hikari_ssh::exec::sanitize_public_key(&public_key).map_err(err)?;
+    // Prefer installing over SFTP (no remote shell involved, works across POSIX
+    // and Windows SSH servers). Fall back to POSIX exec only if SFTP fails to start.
+    let sftp_result = tokio::time::timeout(
+        INSTALL_TIMEOUT,
+        hikari_ssh::exec::install_key_sftp(&conn, &sanitized),
+    )
+    .await;
+    match sftp_result {
+        Ok(Ok(())) => return Ok(format!("The key is installed for {}.", target.label)),
+        Err(_) => return Err("the server did not finish in time".into()),
+        Ok(Err(_)) => {}
+    }
     let out = tokio::time::timeout(
         INSTALL_TIMEOUT,
-        hikari_ssh::exec::run(&conn, &hikari_ssh::exec::install_key_command(&public_key)),
+        hikari_ssh::exec::run(&conn, &hikari_ssh::exec::install_key_command(&sanitized)),
     )
     .await
     .map_err(|_| "the server did not finish in time".to_string())?
     .map_err(err)?;
-    if out.stdout.contains("HIKARI_KEY_OK") {
+    if out.exit_code == Some(0) && out.stdout.contains("HIKARI_KEY_OK") {
         Ok(format!("The key is installed for {}.", target.label))
     } else {
         Err(format!(
@@ -431,8 +498,19 @@ pub fn list_known_hosts(state: State<'_, AppState>) -> Vec<KnownHost> {
 }
 
 #[tauri::command]
-pub fn remove_known_host(state: State<'_, AppState>, host: String, port: u16) -> CmdResult<usize> {
-    known_hosts::remove(&state.data_dir.join("known_hosts"), &host, port, None).map_err(err)
+pub fn remove_known_host(
+    state: State<'_, AppState>,
+    host: String,
+    port: u16,
+    algorithm: Option<String>,
+) -> CmdResult<usize> {
+    known_hosts::remove(
+        &state.data_dir.join("known_hosts"),
+        &host,
+        port,
+        algorithm.as_deref(),
+    )
+    .map_err(err)
 }
 
 // -------------------------------------------------------- saved passwords

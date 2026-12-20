@@ -29,7 +29,9 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(120);
 pub struct Transfers {
     next: AtomicU64,
     cancels: Mutex<HashMap<u64, CancellationToken>>,
+    by_session: Mutex<HashMap<SessionId, Vec<u64>>>,
     limits: Mutex<HashMap<SessionId, Arc<Semaphore>>>,
+    sftp_open_locks: Mutex<HashMap<SessionId, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Transfers {
@@ -40,10 +42,38 @@ impl Transfers {
             .or_insert_with(|| Arc::new(Semaphore::new(PARALLEL_PER_SESSION)))
             .clone()
     }
+
+    fn open_lock(&self, session: SessionId) -> Arc<tokio::sync::Mutex<()>> {
+        self.sftp_open_locks
+            .lock()
+            .entry(session)
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+
+    /// Cancels any active/queued transfers for `session` and releases per-session state.
+    pub fn remove_session(&self, session: SessionId) {
+        if let Some(ids) = self.by_session.lock().remove(&session) {
+            let cancels = self.cancels.lock();
+            for id in ids {
+                if let Some(c) = cancels.get(&id) {
+                    c.cancel();
+                }
+            }
+        }
+        self.limits.lock().remove(&session);
+        self.sftp_open_locks.lock().remove(&session);
+    }
 }
 
-/// Returns the session's SFTP connection, opening it on first use.
+/// Returns the session's SFTP connection, opening it on first use without
+/// racing concurrent callers or caching after the session closes.
 async fn sftp_for(state: &AppState, id: SessionId) -> CmdResult<Arc<Sftp>> {
+    if let Some(s) = state.sftp.lock().get(&id) {
+        return Ok(s.clone());
+    }
+    let open_lock = state.transfers.open_lock(id);
+    let _guard = open_lock.lock().await;
     if let Some(s) = state.sftp.lock().get(&id) {
         return Ok(s.clone());
     }
@@ -54,7 +84,9 @@ async fn sftp_for(state: &AppState, id: SessionId) -> CmdResult<Arc<Sftp>> {
         .cloned()
         .ok_or("this session is not connected over SSH")?;
     let s = Arc::new(sftp::open(&conn).await.map_err(|e| e.to_string())?);
-    state.sftp.lock().insert(id, s.clone());
+    if state.ssh_connections.lock().contains_key(&id) {
+        state.sftp.lock().insert(id, s.clone());
+    }
     Ok(s)
 }
 
@@ -118,7 +150,10 @@ pub async fn sftp_existing(
 #[tauri::command]
 pub fn local_existing(dir: String, names: Vec<String>) -> Vec<String> {
     let dir = PathBuf::from(dir);
-    names.into_iter().filter(|n| dir.join(n).exists()).collect()
+    names
+        .into_iter()
+        .filter(|n| sftp::validate_entry_name(n).is_ok() && dir.join(n).exists())
+        .collect()
 }
 
 #[tauri::command]
@@ -234,6 +269,13 @@ fn start(
             let id = state.transfers.next.fetch_add(1, Ordering::Relaxed) + 1;
             let cancel = CancellationToken::new();
             state.transfers.cancels.lock().insert(id, cancel.clone());
+            state
+                .transfers
+                .by_session
+                .lock()
+                .entry(session_id)
+                .or_default()
+                .push(id);
             let base = TransferEvent {
                 id,
                 session_id,
@@ -266,7 +308,11 @@ fn start(
                             ..base.clone()
                         },
                     );
-                    app.state::<AppState>().transfers.cancels.lock().remove(&id);
+                    let state = app.state::<AppState>();
+                    state.transfers.cancels.lock().remove(&id);
+                    if let Some(list) = state.transfers.by_session.lock().get_mut(&session_id) {
+                        list.retain(|&x| x != id);
+                    };
                 };
 
                 let _permit = tokio::select! {
@@ -288,10 +334,7 @@ fn start(
                 };
 
                 // Progress events are throttled; the final state is always sent.
-                let last = Arc::new(Mutex::new((
-                    Instant::now() - PROGRESS_INTERVAL,
-                    Progress::default(),
-                )));
+                let last = Arc::new(Mutex::new((None::<Instant>, Progress::default())));
                 let on_progress = {
                     let app = app.clone();
                     let base = base.clone();
@@ -299,8 +342,8 @@ fn start(
                     move |p: Progress| {
                         let mut l = last.lock();
                         l.1 = p;
-                        if l.0.elapsed() >= PROGRESS_INTERVAL {
-                            l.0 = Instant::now();
+                        if l.0.is_none_or(|t| t.elapsed() >= PROGRESS_INTERVAL) {
+                            l.0 = Some(Instant::now());
                             let _ = app.emit(
                                 "transfer",
                                 TransferEvent {

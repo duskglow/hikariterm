@@ -7,3 +7,9 @@ authors.workspace = true
 
 [dependencies]
 tokio = { version = "1.54.1", features = ["rt", "macros", "io-std", "io-util", "net", "time"] }
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+
+[target."cfg(unix)".dependencies]
+libc = "0.2.191"

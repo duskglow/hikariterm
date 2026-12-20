@@ -32,9 +32,13 @@ describe("color schemes", () => {
     expect(list.map((s) => s.name)).toEqual(["Test WT", "B"]);
   });
 
-  it("rejects incomplete schemes", () => {
+  it("rejects incomplete, null, or invalid-color schemes", () => {
     expect(() => importSchemes(JSON.stringify({ name: "bad", background: "#000" }), "x")).toThrow();
     expect(() => importSchemes("not json", "x")).toThrow();
+    expect(() => importSchemes("null", "x")).toThrow();
+    expect(() =>
+      importSchemes(JSON.stringify({ ...wtScheme, background: "url(data:text/html,evil)" }), "x"),
+    ).toThrow(/invalid color/i);
   });
 
   it("resolves system to the app theme", () => {

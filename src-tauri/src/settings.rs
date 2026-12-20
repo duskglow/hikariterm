@@ -36,20 +36,24 @@ pub fn save_config(
     state: State<'_, AppState>,
     config: Config,
 ) -> Result<(), String> {
-    if let Some(store) = &state.store {
-        store.save_config(&config).map_err(|e| e.to_string())?;
-    }
-    let old = std::mem::replace(&mut *state.config.lock(), config.clone()).mcp;
+    let old = {
+        let mut guard = state.config.lock();
+        if let Some(store) = &state.store {
+            store.save_config(&config).map_err(|e| e.to_string())?;
+        }
+        std::mem::replace(&mut *guard, config.clone()).mcp
+    };
     crate::mcp::settings_changed(&app, &old, &config.mcp);
     Ok(())
 }
 
 #[tauri::command]
 pub fn save_session_tree(state: State<'_, AppState>, tree: SessionTree) -> Result<(), String> {
+    let mut guard = state.tree.lock();
     if let Some(store) = &state.store {
         store.save_sessions(&tree).map_err(|e| e.to_string())?;
     }
-    *state.tree.lock() = tree;
+    *guard = tree;
     Ok(())
 }
 

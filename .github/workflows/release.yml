@@ -30,8 +30,9 @@ jobs:
         shell: bash
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          if [ "v$version" != "${GITHUB_REF_NAME}" ]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} does not match app version $version (run: pnpm set-version <version>)"
+          cargo_version=$(node -e "const fs=require('fs');const m=fs.readFileSync('Cargo.toml','utf8').match(/\[workspace\.package\][\s\S]*?\nversion = \"([^\"]+)\"/);console.log(m?m[1]:'')")
+          if [ "v$version" != "${GITHUB_REF_NAME}" ] || [ "$cargo_version" != "$version" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match app version $version / Cargo.toml $cargo_version (run: pnpm set-version <version>)"
             exit 1
           fi
 
@@ -52,39 +53,44 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Import Windows code-signing certificate
-        if: runner.os == 'Windows' && env.HAS_WINDOWS_CERT == 'true'
+        if: github.ref_type == 'tag' && runner.os == 'Windows' && env.HAS_WINDOWS_CERT == 'true'
         shell: pwsh
         env:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           $path = Join-Path $env:RUNNER_TEMP "signing.pfx"
-          [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-          $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
-          $cert = Import-PfxCertificate -FilePath $path -CertStoreLocation Cert:\CurrentUser\My -Password $password
-          Remove-Item $path
-          "WINDOWS_CERTIFICATE_THUMBPRINT=$($cert.Thumbprint)" >> $env:GITHUB_ENV
+          try {
+            [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+            $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+            $certs = Import-PfxCertificate -FilePath $path -CertStoreLocation Cert:\CurrentUser\My -Password $password
+            $leaf = @($certs | Where-Object { $_.HasPrivateKey }) | Select-Object -First 1
+            if (-not $leaf) { throw "No certificate with private key found in PFX" }
+            "WINDOWS_CERTIFICATE_THUMBPRINT=$($leaf.Thumbprint)" >> $env:GITHUB_ENV
+          } finally {
+            Remove-Item -Path $path -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Write release config
         shell: bash
         env:
-          UPDATER_PUBKEY: ${{ vars.UPDATER_PUBKEY }}
-          UPDATER_ENDPOINT: ${{ vars.UPDATER_ENDPOINT }}
-          WINDOWS_SIGN_COMMAND: ${{ vars.WINDOWS_SIGN_COMMAND }}
+          UPDATER_PUBKEY: ${{ github.ref_type == 'tag' && vars.UPDATER_PUBKEY || '' }}
+          UPDATER_ENDPOINT: ${{ github.ref_type == 'tag' && vars.UPDATER_ENDPOINT || '' }}
+          WINDOWS_SIGN_COMMAND: ${{ github.ref_type == 'tag' && vars.WINDOWS_SIGN_COMMAND || '' }}
           WINDOWS_TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL }}
-          # Tagged releases must ship the updater; manual test runs may skip it.
+          # Tagged releases must ship the updater; manual test runs build unsigned artifacts.
           REQUIRE_UPDATER: ${{ github.ref_type == 'tag' }}
-          HAS_UPDATER_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
+          HAS_UPDATER_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
         run: node scripts/ci-config.mjs "$RUNNER_TEMP/ci.conf.json"
 
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         with:
           tauriScript: pnpm tauri
-          args: --config src-tauri/release.conf.json --config ${{ runner.temp }}/ci.conf.json
+          args: --config src-tauri/release.conf.json --config "${{ runner.temp }}/ci.conf.json"
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           releaseName: HikariTerm ${{ github.ref_name }}
           releaseBody: See the assets below to download and install HikariTerm.

@@ -158,27 +158,30 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       .catch((e) => setState((s) => ({ ...s, ready: true, warnings: [`Could not load settings: ${e}`] })));
   }, []);
 
-  const setSaveError = useCallback((saveError: string | null) => setState((s) => ({ ...s, saveError })), []);
-  const scheduleConfig = useDebouncedSave(api.saveConfig, setSaveError);
-  const scheduleTree = useDebouncedSave(api.saveSessionTree, setSaveError);
+  const [configError, setConfigError] = useState<string | null>(null);
+  const [treeError, setTreeError] = useState<string | null>(null);
+  const scheduleConfig = useDebouncedSave(api.saveConfig, setConfigError);
+  const scheduleTree = useDebouncedSave(api.saveSessionTree, setTreeError);
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   const updateConfig = useCallback(
-    (fn: (c: Config) => Config) =>
-      setState((s) => {
-        const config = fn(s.config);
-        scheduleConfig(config);
-        return { ...s, config };
-      }),
+    (fn: (c: Config) => Config) => {
+      const next = fn(stateRef.current.config);
+      stateRef.current = { ...stateRef.current, config: next };
+      setState((s) => ({ ...s, config: next }));
+      scheduleConfig(next);
+    },
     [scheduleConfig],
   );
 
   const updateTree = useCallback(
-    (fn: (t: SessionTree) => SessionTree) =>
-      setState((s) => {
-        const tree = fn(s.tree);
-        scheduleTree(tree);
-        return { ...s, tree };
-      }),
+    (fn: (t: SessionTree) => SessionTree) => {
+      const next = fn(stateRef.current.tree);
+      stateRef.current = { ...stateRef.current, tree: next };
+      setState((s) => ({ ...s, tree: next }));
+      scheduleTree(next);
+    },
     [scheduleTree],
   );
 
@@ -216,6 +219,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   const value: SettingsContextValue = {
     ...state,
+    saveError: configError ?? treeError,
     dark,
     profiles,
     visibleProfiles,

@@ -1,4 +1,13 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  Button,
+  Dialog,
+  DialogActions,
+  DialogBody,
+  DialogContent,
+  DialogSurface,
+  DialogTitle,
+} from "@fluentui/react-components";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
@@ -10,6 +19,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type SessionEvent, type SessionInfo } from "./api";
 import type { TargetSpec } from "./config/ssh";
 import type { ResolvedTerminal } from "./config/types";
+import { parseOsc7Cwd, sanitizePaste, validateExternalUrl } from "./paste";
 import { isAppShortcut } from "./shortcuts";
 import { terminals, type TerminalHandle } from "./terminals";
 
@@ -79,6 +89,7 @@ let audio: AudioContext | null = null;
 function beep() {
   try {
     audio ??= new AudioContext();
+    if (audio.state === "suspended") void audio.resume().catch(() => {});
     const osc = audio.createOscillator();
     const gain = audio.createGain();
     osc.frequency.value = 880;
@@ -102,6 +113,7 @@ export function TerminalView(props: TerminalViewProps) {
   propsRef.current = props;
   // Whether this pane has reported unseen output.
   const activityRef = useRef(false);
+  const [confirmPaste, setConfirmPaste] = useState<string | null>(null);
 
   // Create the terminal and start the shell once.
   useEffect(() => {
@@ -115,7 +127,15 @@ export function TerminalView(props: TerminalViewProps) {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.loadAddon(new SearchAddon());
-    term.loadAddon(new WebLinksAddon((_e, uri) => void openUrl(uri)));
+    term.loadAddon(
+      new WebLinksAddon((e, uri) => {
+        // Require Ctrl+Click (or Cmd+Click) so accidental clicks while focusing
+        // or selecting terminal text never launch external URLs.
+        if (!e.ctrlKey && !e.metaKey) return;
+        const safe = validateExternalUrl(uri);
+        if (safe) void openUrl(safe).catch(() => {});
+      }),
+    );
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
 
@@ -129,9 +149,18 @@ export function TerminalView(props: TerminalViewProps) {
     }
     termRef.current = term;
     const paneId = props.paneId;
+    const safePasteText = (raw: string, askOnMultiline: boolean) => {
+      const clean = sanitizePaste(raw);
+      if (!clean) return;
+      if (askOnMultiline && clean.includes("\n") && !term.modes.bracketedPasteMode) {
+        setConfirmPaste(clean);
+        return;
+      }
+      term.paste(clean);
+    };
     const handle: TerminalHandle = {
       selection: () => term.getSelection(),
-      paste: (text) => term.paste(text),
+      paste: (text) => safePasteText(text, false),
       bracketedPaste: () => term.modes.bracketedPasteMode,
       focus: () => term.focus(),
       recentLines: (n) => {
@@ -188,8 +217,19 @@ export function TerminalView(props: TerminalViewProps) {
     };
     const paste = async () => {
       const text = await readText().catch(() => "");
-      if (text) term.paste(text);
+      if (text) safePasteText(text, true);
     };
+
+    // Intercept native textarea paste events so they also pass through
+    // sanitizePaste (stripping \x1b[201~ and control chars) and multiline checks.
+    const onNativePaste = (e: ClipboardEvent) => {
+      const text = e.clipboardData?.getData("text/plain");
+      if (!text) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      safePasteText(text, true);
+    };
+    host.addEventListener("paste", onNativePaste, true);
 
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== "keydown") return true;
@@ -224,14 +264,8 @@ export function TerminalView(props: TerminalViewProps) {
       term.onTitleChange((t) => propsRef.current.onTitle(t)),
       // OSC 7: "file://host/path" from shells set up to report their folder.
       term.parser.registerOscHandler(7, (data) => {
-        const m = /^file:\/\/[^/]*(\/.*)$/.exec(data);
-        if (m) {
-          try {
-            propsRef.current.onCwd(decodeURIComponent(m[1]));
-          } catch {
-            propsRef.current.onCwd(m[1]);
-          }
-        }
+        const cwd = parseOsc7Cwd(data);
+        if (cwd) propsRef.current.onCwd(cwd);
         return true;
       }),
       term.onResize(({ cols, rows }) => {
@@ -256,6 +290,7 @@ export function TerminalView(props: TerminalViewProps) {
     ];
 
     const onEvent = (ev: SessionEvent) => {
+      if (closed) return;
       switch (ev.type) {
         case "data":
           term.write(ev.data);
@@ -275,6 +310,8 @@ export function TerminalView(props: TerminalViewProps) {
       }
     };
 
+    const initCols = term.cols;
+    const initRows = term.rows;
     const { launch } = props;
     const opening =
       launch.kind === "local"
@@ -284,8 +321,8 @@ export function TerminalView(props: TerminalViewProps) {
               cwd: launch.cwd,
               title: launch.title,
               scrollback: props.settings.scrollback,
-              cols: term.cols,
-              rows: term.rows,
+              cols: initCols,
+              rows: initRows,
             },
             onEvent,
           )
@@ -295,8 +332,8 @@ export function TerminalView(props: TerminalViewProps) {
               title: launch.title,
               term: launch.term,
               scrollback: props.settings.scrollback,
-              cols: term.cols,
-              rows: term.rows,
+              cols: initCols,
+              rows: initRows,
             },
             onEvent,
           );
@@ -307,7 +344,14 @@ export function TerminalView(props: TerminalViewProps) {
           return;
         }
         sessionId = info.id;
-        for (const d of pending.splice(0)) void api.writeSession(info.id, d).catch(() => {});
+        if (!ended) {
+          if (term.cols !== initCols || term.rows !== initRows) {
+            void api.resizeSession(info.id, term.cols, term.rows).catch(() => {});
+          }
+          for (const d of pending.splice(0)) void api.writeSession(info.id, d).catch(() => {});
+        } else {
+          pending.length = 0;
+        }
         propsRef.current.onOpened(info);
         propsRef.current.onSize(term.cols, term.rows);
       })
@@ -323,6 +367,7 @@ export function TerminalView(props: TerminalViewProps) {
     return () => {
       closed = true;
       observer.disconnect();
+      host.removeEventListener("paste", onNativePaste, true);
       host.removeEventListener("contextmenu", onContextMenu);
       wrap.removeEventListener("pointerdown", onPointerDown, true);
       disposables.forEach((d) => d.dispose());
@@ -349,7 +394,7 @@ export function TerminalView(props: TerminalViewProps) {
     if (!props.visible) return;
     if (activityRef.current) {
       activityRef.current = false;
-      props.onActivity?.(false);
+      propsRef.current.onActivity?.(false);
     }
     const id = requestAnimationFrame(() => {
       if (fitRef.current) safeFit(fitRef.current);
@@ -366,6 +411,61 @@ export function TerminalView(props: TerminalViewProps) {
       style={{ padding: props.settings.padding, background: props.theme.background }}
     >
       <div ref={hostRef} className="terminal-host" />
+      <Dialog
+        open={confirmPaste !== null}
+        onOpenChange={(_, d) => {
+          if (!d.open) {
+            setConfirmPaste(null);
+            requestAnimationFrame(() => termRef.current?.focus());
+          }
+        }}
+      >
+        <DialogSurface style={{ maxWidth: 500 }}>
+          <DialogBody>
+            <DialogTitle>Paste multiple lines?</DialogTitle>
+            <DialogContent>
+              <p style={{ marginTop: 0 }}>
+                This shell doesn't protect pasted text, so every line except the last will run immediately.
+              </p>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: "8px 10px",
+                  maxHeight: 180,
+                  overflow: "auto",
+                  fontFamily: '"Cascadia Mono", Consolas, monospace',
+                  fontSize: "12px",
+                  whiteSpace: "pre-wrap",
+                  wordBreak: "break-all",
+                }}
+              >
+                {confirmPaste}
+              </pre>
+            </DialogContent>
+            <DialogActions>
+              <Button
+                appearance="secondary"
+                onClick={() => {
+                  setConfirmPaste(null);
+                  requestAnimationFrame(() => termRef.current?.focus());
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                appearance="primary"
+                onClick={() => {
+                  if (confirmPaste) termRef.current?.paste(confirmPaste);
+                  setConfirmPaste(null);
+                  requestAnimationFrame(() => termRef.current?.focus());
+                }}
+              >
+                Paste anyway
+              </Button>
+            </DialogActions>
+          </DialogBody>
+        </DialogSurface>
+      </Dialog>
     </div>
   );
 }

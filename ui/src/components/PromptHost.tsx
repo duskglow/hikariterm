@@ -40,6 +40,8 @@ interface SecretRequest {
   message: string;
   /** A previous attempt failed. */
   retry: boolean;
+  /** False for one-off quick-connect sessions that cannot save passwords. */
+  canRemember?: boolean;
 }
 
 interface KeyboardRequest {
@@ -92,19 +94,23 @@ export function PromptHost() {
       }
       setQueue((q) => [...q, e.payload]);
     });
+    const unlistenDismiss = listen<number>("ssh-prompt-dismiss", (e) => {
+      setQueue((q) => q.filter((p) => p.id !== e.payload));
+    });
     return () => {
       void unlisten.then((f) => f());
+      void unlistenDismiss.then((f) => f());
     };
   }, []);
 
   useEffect(() => {
     if (queue.length > 0 || !returnFocus.current) return;
-    const el = returnFocus.current;
-    returnFocus.current = null;
     // After the dialog has gone, and only if nothing else took focus meanwhile.
     const id = requestAnimationFrame(() => {
+      const el = returnFocus.current;
+      returnFocus.current = null;
       const idle = !document.activeElement || document.activeElement === document.body;
-      if (idle && el.isConnected) el.focus();
+      if (idle && el && el.isConnected) el.focus();
     });
     return () => cancelAnimationFrame(id);
   }, [queue.length]);
@@ -113,7 +119,7 @@ export function PromptHost() {
   if (!current) return null;
   const answer = (value: unknown) => {
     void api.answerPrompt(current.id, value ?? null);
-    setQueue((q) => q.slice(1));
+    setQueue((q) => q.filter((p) => p.id !== current.id));
   };
 
   const r = current.request;
@@ -245,11 +251,13 @@ function SecretDialog({ prompt, onAnswer }: { prompt: SecretRequest; onAnswer: (
               <Field label={prompt.message}>
                 <Input type="password" value={value} onChange={(_, d) => setValue(d.value)} autoFocus />
               </Field>
-              <Checkbox
-                checked={remember}
-                onChange={(_, d) => setRemember(Boolean(d.checked))}
-                label="Save in Windows Credential Manager once it works"
-              />
+              {prompt.canRemember !== false && (
+                <Checkbox
+                  checked={remember}
+                  onChange={(_, d) => setRemember(Boolean(d.checked))}
+                  label="Save in the system credential store once it works"
+                />
+              )}
             </DialogContent>
             <DialogActions>
               <Button appearance="secondary" onClick={() => onAnswer(null)}>

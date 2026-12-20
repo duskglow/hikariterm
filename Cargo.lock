@@ -2100,10 +2100,12 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "libc",
  "parking_lot 0.13.0",
  "rmcp",
  "serde",
  "serde_json",
+ "subtle",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -2127,19 +2129,24 @@ name = "hikari-ssh"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "dirs",
  "hikari-core",
  "hikari-pty",
+ "hmac",
  "keyring",
  "parking_lot 0.13.0",
  "rand",
  "russh",
  "russh-sftp",
  "serde",
+ "sha1",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "windows-sys 0.101.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -2175,7 +2182,9 @@ dependencies = [
 name = "hikariterm-mcp"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "tokio",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

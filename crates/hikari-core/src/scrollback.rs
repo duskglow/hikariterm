@@ -12,6 +12,14 @@ use std::collections::VecDeque;
 
 use vte::{Params, Parser, Perform};
 
+/// Hard ceiling on stored scrollback lines per session.
+pub const MAX_SCROLLBACK_LINES: usize = 100_000;
+/// Hard ceiling on characters in a single line, preventing OOM from repeated
+/// CSI Cursor Forward (`C`) sequences or unbounded output without newlines.
+const MAX_LINE_LEN: usize = 8192;
+/// Shrink `current` back down after committing unusually long lines.
+const SHRINK_THRESHOLD: usize = 4096;
+
 pub struct Scrollback {
     parser: Parser,
     state: LineState,
@@ -34,7 +42,7 @@ impl Scrollback {
                 lines: VecDeque::new(),
                 current: Vec::new(),
                 col: 0,
-                max_lines: max_lines.max(1),
+                max_lines: max_lines.clamp(1, MAX_SCROLLBACK_LINES),
                 total: 0,
             },
         }
@@ -46,13 +54,18 @@ impl Scrollback {
 
     /// The last `n` lines, including the current partial line if it has text.
     pub fn tail(&self, n: usize) -> Vec<String> {
-        let mut all: Vec<String> = self.state.lines.iter().cloned().collect();
-        let cur = self.state.current_line();
-        if !cur.is_empty() {
-            all.push(cur);
+        if n == 0 {
+            return Vec::new();
         }
-        let start = all.len().saturating_sub(n);
-        all.split_off(start)
+        let cur = self.state.current_line();
+        let has_cur = !cur.is_empty();
+        let want_committed = n.saturating_sub(usize::from(has_cur));
+        let skip = self.state.lines.len().saturating_sub(want_committed);
+        let mut out: Vec<String> = self.state.lines.iter().skip(skip).cloned().collect();
+        if has_cur {
+            out.push(cur);
+        }
+        out
     }
 
     /// Marker for "now"; pass it to [`Scrollback::since`] later.
@@ -74,16 +87,27 @@ impl Scrollback {
     /// Case-insensitive substring search. Returns (line number, text) pairs,
     /// where the line number is absolute (comparable with markers).
     pub fn search(&self, needle: &str, limit: usize) -> Vec<(u64, String)> {
+        if limit == 0 {
+            return Vec::new();
+        }
         let needle = needle.to_lowercase();
         let oldest = self.state.total - self.state.lines.len() as u64;
-        self.state
+        let mut hits: Vec<(u64, String)> = self
+            .state
             .lines
             .iter()
             .enumerate()
             .filter(|(_, l)| l.to_lowercase().contains(&needle))
             .take(limit)
             .map(|(i, l)| (oldest + i as u64, l.clone()))
-            .collect()
+            .collect();
+        if hits.len() < limit {
+            let cur = self.state.current_line();
+            if !cur.is_empty() && cur.to_lowercase().contains(&needle) {
+                hits.push((self.state.total, cur));
+            }
+        }
+        hits
     }
 
     pub fn len(&self) -> usize {
@@ -109,10 +133,16 @@ impl LineState {
         }
         self.total += 1;
         self.current.clear();
+        if self.current.capacity() > SHRINK_THRESHOLD {
+            self.current.shrink_to(SHRINK_THRESHOLD);
+        }
         self.col = 0;
     }
 
     fn put(&mut self, c: char) {
+        if self.col >= MAX_LINE_LEN {
+            return;
+        }
         if self.col < self.current.len() {
             self.current[self.col] = c;
         } else {
@@ -121,7 +151,7 @@ impl LineState {
             }
             self.current.push(c);
         }
-        self.col += 1;
+        self.col = self.col.saturating_add(1);
     }
 }
 
@@ -136,7 +166,10 @@ impl Perform for LineState {
             b'\r' => self.col = 0,
             0x08 => self.col = self.col.saturating_sub(1),
             b'\t' => {
-                let next = (self.col / 8 + 1) * 8;
+                let next = (self.col / 8)
+                    .saturating_add(1)
+                    .saturating_mul(8)
+                    .min(MAX_LINE_LEN);
                 while self.col < next {
                     self.put(' ');
                 }
@@ -145,7 +178,10 @@ impl Perform for LineState {
         }
     }
 
-    fn csi_dispatch(&mut self, params: &Params, _i: &[u8], _ignore: bool, action: char) {
+    fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
+        if ignore || !intermediates.is_empty() {
+            return;
+        }
         let first = params
             .iter()
             .next()
@@ -156,16 +192,16 @@ impl Perform for LineState {
             'K' => match first {
                 0 => self.current.truncate(self.col),
                 1 => {
-                    for c in self.current.iter_mut().take(self.col + 1) {
+                    for c in self.current.iter_mut().take(self.col.saturating_add(1)) {
                         *c = ' ';
                     }
                 }
                 _ => self.current.clear(),
             },
             // Cursor forward / back / to column.
-            'C' => self.col += first.max(1),
+            'C' => self.col = self.col.saturating_add(first.max(1)).min(MAX_LINE_LEN),
             'D' => self.col = self.col.saturating_sub(first.max(1)),
-            'G' => self.col = first.max(1) - 1,
+            'G' => self.col = first.max(1).saturating_sub(1).min(MAX_LINE_LEN),
             _ => {}
         }
     }
@@ -215,5 +251,23 @@ mod tests {
         let mut sb = Scrollback::new(100);
         sb.feed(b"abc\x08\x1b[Kd\n");
         assert_eq!(sb.tail(1), vec!["abd"]);
+    }
+
+    #[test]
+    fn bounds_csi_cursor_forward_and_ignores_private_csi() {
+        let mut sb = Scrollback::new(100);
+        // Repeated huge CSI C sequences must not OOM or exceed MAX_LINE_LEN.
+        for _ in 0..10 {
+            sb.feed(b"\x1b[65535C");
+        }
+        sb.feed(b"X\n");
+        let last = sb.tail(1);
+        assert!(last[0].len() <= MAX_LINE_LEN);
+
+        // Private CSI `?2K` must be ignored instead of erasing the line.
+        sb.feed(b"keep\x1b[?2Kme");
+        assert_eq!(sb.tail(1), vec!["keepme"]);
+        assert_eq!(sb.search("keepme", 10).len(), 1);
+        assert!(sb.tail(0).is_empty());
     }
 }

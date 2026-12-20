@@ -119,28 +119,61 @@ fn detect_windows() -> Vec<ShellProfile> {
 
 #[cfg(windows)]
 fn wsl_distros(wsl: &Path) -> Vec<String> {
+    use std::io::Read;
     use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const WSL_TIMEOUT: Duration = Duration::from_secs(5);
 
-    let Ok(output) = std::process::Command::new(wsl)
+    let Ok(mut child) = std::process::Command::new(wsl)
         .args(["-l", "-q"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
-        .output()
+        .spawn()
     else {
         return Vec::new();
     };
-    // `wsl -l` writes UTF-16LE.
-    let units: Vec<u16> = output
-        .stdout
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&c| u16::from_le_bytes(c))
+    let mut stdout_pipe = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut p) = stdout_pipe.take() {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let deadline = Instant::now() + WSL_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Some(s),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let Some(status) = status else {
+        return Vec::new();
+    };
+    if !status.success() {
+        return Vec::new();
+    }
+    let stdout = reader.join().unwrap_or_default();
+    // `wsl -l` writes UTF-16LE (often with a leading U+FEFF BOM).
+    let units: Vec<u16> = stdout
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
         .collect();
     String::from_utf16_lossy(&units)
         .lines()
         .map(|l| {
-            l.trim_matches(|c: char| c.is_whitespace() || c == '\0')
+            l.trim_matches(|c: char| c.is_whitespace() || c == '\0' || c == '\u{feff}')
                 .to_string()
         })
         .filter(|l| !l.is_empty() && !l.starts_with("docker-desktop"))

@@ -36,11 +36,13 @@ const useStyles = makeStyles({
 /** Folders as indented options, optionally excluding one folder and its descendants. */
 export function folderOptions(tree: SessionTree, exclude?: string): { id: string; label: string }[] {
   const out: { id: string; label: string }[] = [];
+  const visited = new Set<string>();
   const walk = (parent: string | undefined, depth: number) => {
     tree.folders
-      .filter((f) => f.parent === parent && f.id !== exclude)
+      .filter((f) => f.parent === parent && f.id !== exclude && !visited.has(f.id))
       .sort((a, b) => a.name.localeCompare(b.name))
       .forEach((f) => {
+        visited.add(f.id);
         out.push({ id: f.id, label: `${"\u2003".repeat(depth)}${f.name}` });
         walk(f.id, depth + 1);
       });
@@ -109,8 +111,22 @@ export function SessionDialog({ initial, onClose }: SessionDialogProps) {
     (kind === "local"
       ? profile !== ""
       : host.trim() !== "" && user.trim() !== "" && port > 0 && port < 65536);
-  // Other SSH sessions can be jump hosts.
-  const jumpHosts = tree.sessions.filter((s) => s.connection.type === "ssh" && s.id !== initial?.id);
+  // Other SSH sessions can be jump hosts, excluding any that would form a jump cycle.
+  const wouldCycle = (candidateId: string): boolean => {
+    if (!initial?.id) return false;
+    const seen = new Set<string>([initial.id]);
+    let cur: string | undefined = candidateId;
+    while (cur) {
+      if (seen.has(cur)) return true;
+      seen.add(cur);
+      const s = tree.sessions.find((x) => x.id === cur);
+      cur = s && s.connection.type === "ssh" ? s.connection.jump : undefined;
+    }
+    return false;
+  };
+  const jumpHosts = tree.sessions.filter(
+    (s) => s.connection.type === "ssh" && s.id !== initial?.id && !wouldCycle(s.id),
+  );
 
   const save = async () => {
     const id = initial?.id ?? new_id();
@@ -225,8 +241,13 @@ export function SessionDialog({ initial, onClose }: SessionDialogProps) {
                         min={1}
                         max={65535}
                         onChange={(_, d) => {
-                          const v = d.value ?? Number(d.displayValue);
-                          if (Number.isInteger(v)) setPort(v);
+                          const raw =
+                            typeof d.value === "number"
+                              ? d.value
+                              : d.displayValue?.trim()
+                                ? Number(d.displayValue)
+                                : NaN;
+                          if (Number.isInteger(raw) && raw >= 1 && raw <= 65535) setPort(raw);
                         }}
                       />
                     </Field>
@@ -258,7 +279,7 @@ export function SessionDialog({ initial, onClose }: SessionDialogProps) {
                   />
                   <Field
                     label="Password"
-                    hint="Optional. Saved in Windows Credential Manager, never in HikariTerm's files. Leave empty to be asked when connecting."
+                    hint="Optional. Saved in your system credential store, never in HikariTerm's files. Leave empty to be asked when connecting."
                   >
                     {passwordSaved && !password ? (
                       <div className={styles.saved}>
@@ -302,8 +323,13 @@ export function SessionDialog({ initial, onClose }: SessionDialogProps) {
                         max={3600}
                         step={5}
                         onChange={(_, d) => {
-                          const v = d.value ?? Number(d.displayValue);
-                          if (Number.isInteger(v) && v >= 0) setKeepalive(v);
+                          const raw =
+                            typeof d.value === "number"
+                              ? d.value
+                              : d.displayValue?.trim()
+                                ? Number(d.displayValue)
+                                : NaN;
+                          if (Number.isInteger(raw) && raw >= 0 && raw <= 3600) setKeepalive(raw);
                         }}
                       />
                     </Field>

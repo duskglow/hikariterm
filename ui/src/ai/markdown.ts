@@ -19,9 +19,40 @@ export type Inline =
   | { kind: "link"; text: string; href: string };
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/;
-const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const HEADING = /^ {0,3}(#{1,6})\s+(.+)$/;
 const LIST_ITEM = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
 const QUOTE = /^ {0,3}>\s?(.*)$/;
+const MAX_INLINE_DEPTH = 8;
+
+function stripHeadingTrailingHashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && (s[end - 1] === " " || s[end - 1] === "\t")) end--;
+  let hashEnd = end;
+  while (hashEnd > 0 && s[hashEnd - 1] === "#") hashEnd--;
+  if (hashEnd === 0) return "";
+  if (hashEnd < end && (s[hashEnd - 1] === " " || s[hashEnd - 1] === "\t")) {
+    end = hashEnd;
+    while (end > 0 && (s[end - 1] === " " || s[end - 1] === "\t")) end--;
+  }
+  return s.slice(0, end);
+}
+
+function isClosingFence(line: string, markerChar: string, minLen: number): boolean {
+  let i = 0;
+  while (i < line.length && i < 3 && line[i] === " ") i++;
+  if (i < line.length && line[i] === " ") return false;
+  let count = 0;
+  while (i < line.length && line[i] === markerChar) {
+    count++;
+    i++;
+  }
+  if (count < minLen) return false;
+  while (i < line.length) {
+    if (line[i] !== " " && line[i] !== "\t") return false;
+    i++;
+  }
+  return true;
+}
 
 export function parseBlocks(md: string): Block[] {
   const lines = md.replace(/\r\n?/g, "\n").split("\n");
@@ -41,8 +72,7 @@ export function parseBlocks(md: string): Block[] {
       const body: string[] = [];
       let closed = false;
       for (i++; i < lines.length; i++) {
-        const close = lines[i].trim();
-        if (close.startsWith(marker[0].repeat(marker.length)) && /^[`~]+$/.test(close)) {
+        if (isClosingFence(lines[i], marker[0], marker.length)) {
           closed = true;
           break;
         }
@@ -54,7 +84,11 @@ export function parseBlocks(md: string): Block[] {
     const heading = HEADING.exec(line);
     if (heading) {
       flushPara();
-      blocks.push({ kind: "heading", level: heading[1].length, text: heading[2] });
+      blocks.push({
+        kind: "heading",
+        level: heading[1].length,
+        text: stripHeadingTrailingHashes(heading[2]),
+      });
       continue;
     }
     const item = LIST_ITEM.exec(line);
@@ -94,22 +128,68 @@ export function parseBlocks(md: string): Block[] {
   return blocks;
 }
 
-const INLINE =
-  /(`+)([\s\S]*?[^`])\1(?!`)|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|\*([^*\s][^*]*?)\*|(?<![\w])_([^_\s][^_]*?)_(?![\w])|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+const INLINE_NO_CODE =
+  /\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|\*([^*\s][^*]*?)\*|(?<![\w])_([^_\s][^_]*?)_(?![\w])|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
 
-export function parseInline(text: string): Inline[] {
+/**
+ * Linear-time inline parser: scans backtick code spans directly (preventing
+ * regex backtracking on runs of unmatched backticks) and caps nesting depth.
+ */
+export function parseInline(text: string, depth = 0): Inline[] {
+  if (depth >= MAX_INLINE_DEPTH) return text ? [{ kind: "text", text }] : [];
   const out: Inline[] = [];
-  let last = 0;
-  for (const m of text.matchAll(INLINE)) {
-    const start = m.index ?? 0;
-    if (start > last) out.push({ kind: "text", text: text.slice(last, start) });
-    if (m[1]) out.push({ kind: "code", text: m[2].trim() === "" ? m[2] : m[2].replace(/^ (.*) $/, "$1") });
-    else if (m[3] ?? m[4]) out.push({ kind: "bold", children: parseInline(m[3] ?? m[4]) });
-    else if (m[5] ?? m[6]) out.push({ kind: "italic", children: parseInline(m[5] ?? m[6]) });
-    else if (m[7]) out.push({ kind: "link", text: m[7], href: m[8] });
-    last = start + m[0].length;
+  let segStart = 0;
+  let i = 0;
+
+  const flushPlain = (end: number) => {
+    if (end <= segStart) return;
+    const chunk = text.slice(segStart, end);
+    let last = 0;
+    for (const m of chunk.matchAll(INLINE_NO_CODE)) {
+      const start = m.index ?? 0;
+      if (start > last) out.push({ kind: "text", text: chunk.slice(last, start) });
+      if (m[1] ?? m[2]) out.push({ kind: "bold", children: parseInline(m[1] ?? m[2], depth + 1) });
+      else if (m[3] ?? m[4]) out.push({ kind: "italic", children: parseInline(m[3] ?? m[4], depth + 1) });
+      else if (m[5]) out.push({ kind: "link", text: m[5], href: m[6] });
+      last = start + m[0].length;
+    }
+    if (last < chunk.length) out.push({ kind: "text", text: chunk.slice(last) });
+  };
+
+  while (i < text.length) {
+    if (text[i] !== "`") {
+      i++;
+      continue;
+    }
+    let ticks = 0;
+    while (i + ticks < text.length && text[i + ticks] === "`") ticks++;
+    // Find matching closing run of exact length `ticks`.
+    let j = i + ticks;
+    let found = -1;
+    while (j < text.length) {
+      if (text[j] === "`") {
+        let closeTicks = 0;
+        while (j + closeTicks < text.length && text[j + closeTicks] === "`") closeTicks++;
+        if (closeTicks === ticks) {
+          found = j;
+          break;
+        }
+        j += closeTicks;
+      } else {
+        j++;
+      }
+    }
+    if (found > i + ticks) {
+      flushPlain(i);
+      const raw = text.slice(i + ticks, found);
+      out.push({ kind: "code", text: raw.trim() === "" ? raw : raw.replace(/^ (.*) $/, "$1") });
+      i = found + ticks;
+      segStart = i;
+    } else {
+      i += ticks;
+    }
   }
-  if (last < text.length) out.push({ kind: "text", text: text.slice(last) });
+  flushPlain(text.length);
   return out;
 }
 

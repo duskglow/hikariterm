@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroize;
 
 /// Asks the user things during a connection. Implemented by the app (dialogs)
 /// and by tests. Returning `None` / `Reject` cancels the connection.
@@ -59,14 +60,32 @@ pub struct SecretPrompt {
     pub message: String,
     /// Shown after a failed attempt.
     pub retry: bool,
+    /// Whether saving to the OS credential store is possible for this prompt
+    /// (false for one-off quick-connect sessions).
+    pub can_remember: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretAnswer {
     pub value: String,
     /// Save to the OS credential store once it has worked.
     pub remember: bool,
+}
+
+impl std::fmt::Debug for SecretAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecretAnswer")
+            .field("value", &"<redacted>")
+            .field("remember", &self.remember)
+            .finish()
+    }
+}
+
+impl Drop for SecretAnswer {
+    fn drop(&mut self) {
+        self.value.zeroize();
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

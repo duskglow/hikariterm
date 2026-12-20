@@ -27,9 +27,11 @@ describe("pane tree", () => {
     expect(removePane(one, "a")).toBeNull();
   });
 
-  it("clamps ratios", () => {
+  it("clamps ratios and ignores non-finite values", () => {
     const r = setRatio(two, "s1", 0.99);
     expect(r.kind === "split" && r.ratio).toBe(0.9);
+    expect(setRatio(two, "s1", Number.NaN)).toBe(two);
+    expect(setRatio(two, "s1", Number.POSITIVE_INFINITY)).toBe(two);
   });
 
   it("finds neighbors", () => {

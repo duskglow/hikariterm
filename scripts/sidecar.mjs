@@ -23,7 +23,8 @@ if (!debug) args.push("--release");
 console.log(`sidecar: cargo ${args.join(" ")}`);
 execFileSync("cargo", args, { cwd: root, stdio: "inherit" });
 
-const from = join(root, "target", triple, debug ? "debug" : "release", `hikariterm-mcp${exe}`);
+const targetDir = process.env.CARGO_TARGET_DIR || join(root, "target");
+const from = join(targetDir, triple, debug ? "debug" : "release", `hikariterm-mcp${exe}`);
 const to = join(root, "src-tauri", "binaries", `hikariterm-mcp-${triple}${exe}`);
 mkdirSync(dirname(to), { recursive: true });
 copyFileSync(from, to);

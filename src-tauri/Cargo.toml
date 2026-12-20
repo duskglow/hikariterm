@@ -16,12 +16,12 @@ async-trait = "0.1.92"
 dirs = "7.0.0"
 fontdb = "0.24.0"
 getrandom = "0.4.3"
-hikari-config = { version = "0.1.0", path = "../crates/hikari-config" }
-hikari-core = { version = "0.1.0", path = "../crates/hikari-core" }
-hikari-llm = { version = "0.1.0", path = "../crates/hikari-llm" }
-hikari-mcp = { version = "0.1.0", path = "../crates/hikari-mcp" }
-hikari-pty = { version = "0.1.0", path = "../crates/hikari-pty" }
-hikari-ssh = { version = "0.1.0", path = "../crates/hikari-ssh" }
+hikari-config = { path = "../crates/hikari-config" }
+hikari-core = { path = "../crates/hikari-core" }
+hikari-llm = { path = "../crates/hikari-llm" }
+hikari-mcp = { path = "../crates/hikari-mcp" }
+hikari-pty = { path = "../crates/hikari-pty" }
+hikari-ssh = { path = "../crates/hikari-ssh" }
 parking_lot = "0.13.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

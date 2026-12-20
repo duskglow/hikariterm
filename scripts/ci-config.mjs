@@ -52,6 +52,10 @@ if (pubkey) {
     console.error("UPDATER_PUBKEY is set but there is no UPDATER_ENDPOINT or GITHUB_REPOSITORY");
     process.exit(1);
   }
+  if (!endpoint.startsWith("https://")) {
+    console.error(`UPDATER_ENDPOINT must use https:// (got ${endpoint})`);
+    process.exit(1);
+  }
   config.bundle.createUpdaterArtifacts = true;
   config.plugins.updater = {
     pubkey,
@@ -71,7 +75,7 @@ if (signCommand) {
 } else if (thumbprint) {
   config.bundle.windows.certificateThumbprint = thumbprint;
   config.bundle.windows.digestAlgorithm = "sha256";
-  config.bundle.windows.timestampUrl = env("WINDOWS_TIMESTAMP_URL") || "http://timestamp.digicert.com";
+  config.bundle.windows.timestampUrl = env("WINDOWS_TIMESTAMP_URL") || "https://timestamp.digicert.com";
   notes.push("Windows signing with the imported certificate");
 } else {
   notes.push("Windows binaries unsigned");

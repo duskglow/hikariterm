@@ -29,6 +29,7 @@ import {
   EyeRegular,
   FolderOpenRegular,
 } from "@fluentui/react-icons";
+import { listen } from "@tauri-apps/api/event";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { api, type McpAuditEntry, type McpStatus } from "../api";
@@ -93,6 +94,11 @@ const useStyles = makeStyles({
 function CodeLine({ text, display }: { text: string; display?: string }) {
   const styles = useStyles();
   const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(t);
+  }, [copied]);
   return (
     <div className={styles.code}>
       <span className={styles.codeText}>{display ?? text}</span>
@@ -101,10 +107,9 @@ function CodeLine({ text, display }: { text: string; display?: string }) {
         appearance="subtle"
         icon={<CopyRegular />}
         onClick={() => {
-          void writeText(text).then(() => {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1500);
-          });
+          void writeText(text)
+            .then(() => setCopied(true))
+            .catch(() => {});
         }}
       >
         {copied ? "Copied" : "Copy"}
@@ -166,6 +171,7 @@ export function McpSettingsSection() {
 
   const [status, setStatus] = useState<McpStatus | null>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [tokenError, setTokenError] = useState<string | null>(null);
   const [showToken, setShowToken] = useState(false);
   const [confirmWrite, setConfirmWrite] = useState(false);
   const [audit, setAudit] = useState<McpAuditEntry[]>([]);
@@ -198,16 +204,34 @@ export function McpSettingsSection() {
   useEffect(refreshAudit, [refreshAudit]);
 
   useEffect(() => {
-    if (mcp.enabled && mcp.http_enabled && token === null) {
+    const unlisten = listen<McpAuditEntry>("mcp-audit", (e) => {
+      setAudit((prev) => [e.payload, ...prev].slice(0, 200));
+    });
+    return () => {
+      void unlisten.then((f) => f());
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!mcp.enabled || !mcp.http_enabled) {
+      setToken(null);
+      setShowToken(false);
+      setTokenError(null);
+      return;
+    }
+    if (token === null) {
       void api
         .mcpHttpToken()
-        .then(setToken)
-        .catch(() => {});
+        .then((t) => {
+          setToken(t);
+          setTokenError(null);
+        })
+        .catch((e) => setTokenError(String(e)));
     }
   }, [mcp.enabled, mcp.http_enabled, token]);
 
   const bridge = status?.bridgePath ?? "";
-  const quoted = `"${bridge}"`;
+  const quoted = `"${bridge.replace(/"/g, '\\"')}"`;
   const desktopJson = JSON.stringify({ mcpServers: { hikariterm: { command: bridge } } }, null, 2);
   const httpUrl = status?.httpUrl ?? `http://127.0.0.1:${mcp.http_port}/mcp`;
   const masked = token ? `${token.slice(0, 4)}${"•".repeat(20)}` : "…";
@@ -240,7 +264,7 @@ export function McpSettingsSection() {
               </MessageBar>
             ) : (
               <Caption1 className={styles.hint}>
-                Listening at {status.endpoint} (only your Windows account can connect).
+                Listening at {status.endpoint} (only your user account can connect).
               </Caption1>
             )}
           </>
@@ -360,13 +384,29 @@ export function McpSettingsSection() {
             <Button
               icon={<ArrowSyncRegular />}
               title="Clients using the old token stop working"
-              onClick={() => void api.mcpRegenerateToken().then(setToken)}
+              onClick={() =>
+                void api
+                  .mcpRegenerateToken()
+                  .then((t) => {
+                    setToken(t);
+                    setTokenError(null);
+                  })
+                  .catch((e) => setTokenError(String(e)))
+              }
             >
               New token
             </Button>
           </div>
+          {tokenError && (
+            <MessageBar intent="error">
+              <MessageBarBody>{tokenError}</MessageBarBody>
+            </MessageBar>
+          )}
           <Text>Claude Code command</Text>
           <CodeLine text={httpCommand(token)} display={httpCommand(showToken ? token : masked)} />
+          <Caption1 className={styles.hint}>
+            Note: running a command with the token in a shell may save it in your shell history.
+          </Caption1>
         </div>
       )}
 

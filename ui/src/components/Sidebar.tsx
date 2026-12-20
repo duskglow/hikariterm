@@ -33,6 +33,7 @@ import {
   PlugConnectedRegular,
 } from "@fluentui/react-icons";
 import { Input } from "@fluentui/react-components";
+import { api } from "../api";
 import { new_id } from "../config/ids";
 import { parseQuickConnect } from "../config/ssh";
 import { useSettings } from "../config/store";
@@ -179,7 +180,19 @@ export function Sidebar({ width, onResize, onOpen, onQuickConnect }: SidebarProp
       title: "Delete session?",
       message: `“${s.name}” will be removed from your saved sessions. Open tabs are not affected.`,
       confirmLabel: "Delete",
-      onConfirm: () => updateTree((t) => ({ ...t, sessions: t.sessions.filter((x) => x.id !== s.id) })),
+      onConfirm: () => {
+        if (s.connection.type === "ssh") void api.forgetPassword(s.id).catch(() => {});
+        updateTree((t) => ({
+          ...t,
+          sessions: t.sessions
+            .filter((x) => x.id !== s.id)
+            .map((x) =>
+              x.connection.type === "ssh" && x.connection.jump === s.id
+                ? { ...x, connection: { ...x.connection, jump: undefined } }
+                : x,
+            ),
+        }));
+      },
     });
 
   const deleteFolder = (f: Folder) => {
@@ -197,10 +210,23 @@ export function Sidebar({ width, onResize, onOpen, onQuickConnect }: SidebarProp
         : `The empty folder “${f.name}” will be deleted.`,
       confirmLabel: "Delete",
       onConfirm: () =>
-        updateTree((t) => ({
-          folders: t.folders.filter((x) => !folders.has(x.id)),
-          sessions: t.sessions.filter((x) => !(x.folder && folders.has(x.folder))),
-        })),
+        updateTree((t) => {
+          const fresh = descendants(t, f.id);
+          const removedIds = new Set(fresh.sessions.map((x) => x.id));
+          for (const s of fresh.sessions) {
+            if (s.connection.type === "ssh") void api.forgetPassword(s.id).catch(() => {});
+          }
+          return {
+            folders: t.folders.filter((x) => !fresh.folders.has(x.id)),
+            sessions: t.sessions
+              .filter((x) => !removedIds.has(x.id))
+              .map((x) =>
+                x.connection.type === "ssh" && x.connection.jump && removedIds.has(x.connection.jump)
+                  ? { ...x, connection: { ...x.connection, jump: undefined } }
+                  : x,
+              ),
+          };
+        }),
     });
   };
 
@@ -257,8 +283,11 @@ export function Sidebar({ width, onResize, onOpen, onQuickConnect }: SidebarProp
     </Menu>
   );
 
-  const folderItem = (f: Folder): ReactElement => {
-    const childFolders = tree.folders.filter((x) => x.parent === f.id).sort(byName);
+  const folderItem = (f: Folder, visited: Set<string> = new Set()): ReactElement | null => {
+    if (visited.has(f.id)) return null;
+    const nextVisited = new Set(visited);
+    nextVisited.add(f.id);
+    const childFolders = tree.folders.filter((x) => x.parent === f.id && !nextVisited.has(x.id)).sort(byName);
     const childSessions = tree.sessions.filter((x) => x.folder === f.id).sort(byName);
     const open = expanded.has(f.id);
     return (
@@ -269,7 +298,7 @@ export function Sidebar({ width, onResize, onOpen, onQuickConnect }: SidebarProp
               {f.name}
             </TreeItemLayout>
             <Tree>
-              {childFolders.map(folderItem)}
+              {childFolders.map((cf) => folderItem(cf, nextVisited))}
               {childSessions.map(sessionItem)}
             </Tree>
           </TreeItem>
@@ -322,9 +351,13 @@ export function Sidebar({ width, onResize, onOpen, onQuickConnect }: SidebarProp
     const up = () => {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      el.removeEventListener("lostpointercapture", up);
     };
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+    el.addEventListener("lostpointercapture", up);
   };
 
   return (
@@ -378,7 +411,7 @@ export function Sidebar({ width, onResize, onOpen, onQuickConnect }: SidebarProp
             openItems={expanded}
             onOpenChange={(_, d) => setOpen(d.openItems)}
           >
-            {topFolders.map(folderItem)}
+            {topFolders.map((f) => folderItem(f))}
             {topSessions.map(sessionItem)}
           </Tree>
         )}

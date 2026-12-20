@@ -87,6 +87,7 @@ export function removePane(root: PaneNode, id: string): PaneNode | null {
 }
 
 export function setRatio(root: PaneNode, splitId: string, ratio: number): PaneNode {
+  if (!Number.isFinite(ratio)) return root;
   const r = Math.min(1 - MIN_RATIO, Math.max(MIN_RATIO, ratio));
   const map = (n: PaneNode): PaneNode => {
     if (n.kind === "leaf") return n;
