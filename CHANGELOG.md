@@ -6,6 +6,8 @@ copies the matching version section into both the GitHub release and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-20
+
 ### Added
 - Display release notes from `latest.json` below the **Check for updates** button in **Settings › About & updates**.
 - Populate `latest.json` and GitHub releases from `CHANGELOG.md` automatically in CI.

@@ -2056,7 +2056,7 @@ checksum = "e712f64ec3850b98572bffac52e2c6f282b29fe6c5fa6d42334b30be438d95c1"
 
 [[package]]
 name = "hikari-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dirs",
  "serde",
@@ -2068,7 +2068,7 @@ dependencies = [
 
 [[package]]
 name = "hikari-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "parking_lot 0.13.0",
  "serde",
@@ -2078,7 +2078,7 @@ dependencies = [
 
 [[package]]
 name = "hikari-llm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-util",
  "regex",
@@ -2094,7 +2094,7 @@ dependencies = [
 
 [[package]]
 name = "hikari-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "http-body-util",
@@ -2115,7 +2115,7 @@ dependencies = [
 
 [[package]]
 name = "hikari-pty"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "hikari-core",
@@ -2126,7 +2126,7 @@ dependencies = [
 
 [[package]]
 name = "hikari-ssh"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2151,7 +2151,7 @@ dependencies = [
 
 [[package]]
 name = "hikariterm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2182,7 +2182,7 @@ dependencies = [
 
 [[package]]
 name = "hikariterm-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "tokio",
